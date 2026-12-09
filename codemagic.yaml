@@ -1,0 +1,26 @@
+workflows:
+  ios-device-test:
+    name: FOCOUS iPhone device test
+    environment:
+      flutter: 3.44.4
+      xcode: latest
+      ios_signing:
+        distribution_type: development
+        bundle_identifier: com.focous.focous
+    scripts:
+      - name: Install Flutter dependencies
+        script: flutter pub get
+      - name: Check Flutter project
+        script: |
+          flutter analyze
+          flutter test
+      - name: Apply the app and Screen Time extension profiles
+        script: xcode-project use-profiles
+      - name: Build the signed iPhone IPA
+        script: |
+          flutter build ipa --release \
+            --build-number="${PROJECT_BUILD_NUMBER:-1}" \
+            --export-options-plist="$HOME/export_options.plist"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
