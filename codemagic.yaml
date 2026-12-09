@@ -12,6 +12,7 @@ workflows:
         script: flutter pub get
       - name: Check Flutter project
         script: |
+          set -e
           flutter analyze
           flutter test
       - name: Apply the app and Screen Time extension profiles

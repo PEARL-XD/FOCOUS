@@ -27,6 +27,7 @@ migrate_working_dir/
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
@@ -43,9 +44,24 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/app/build/
 
-# Apple signing files stay in the signing service.
+# Local environment values. Track example files with placeholders.
+.env
+.env.*
+!.env.example
+
+# Signing credentials and exported iOS builds.
 *.mobileprovision
 *.provisionprofile
 *.p8
 *.p12
+*.pfx
+*.pem
+*.key
+*.jks
+*.keystore
+key.properties
+*.ipa
+*.xcarchive/
+*.dSYM/
