@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:focous/main.dart';
 import 'package:focous/plan.dart';
 import 'package:focous/views.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Step;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,7 +19,10 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'load':
-          return const Plan(onboardingComplete: true).encode();
+          return const Plan(
+            onboardingComplete: true,
+            tutorial: TutorialProgress(TutorialStage.appLimit),
+          ).encode();
         case 'status':
           return <String, Object>{
             'screenTime': <String, Object>{
@@ -33,6 +36,7 @@ void main() {
         case 'screenTime':
           opened = true;
           await screenTimeClosed.future;
+          return true;
       }
       return null;
     });
@@ -57,6 +61,7 @@ void main() {
     expect(find.text('Hard Mode is active'), findsOneWidget);
     expect(find.text('2 app limits · 1 shielded'), findsOneWidget);
     expect(find.text('Manage app limits'), findsOneWidget);
+    expect(find.text('Tutorial complete'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(NavigationDestination, 'Today'));
     await tester.pumpAndSettle();
@@ -64,4 +69,57 @@ void main() {
     await tester.scrollUntilVisible(summary, 180);
     expect(find.text('2 apps monitored'), findsOneWidget);
   });
+
+  testWidgets(
+    'iPhone limit notification resumes an unfinished step for five minutes',
+    (tester) async {
+      const channel = MethodChannel('com.focous/device');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final now = DateTime.now();
+      var pendingAction = 'focusStep:unfinished';
+      Plan? saved;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'load':
+            return Plan(
+              onboardingComplete: true,
+              steps: [
+                Step(
+                  id: 'unfinished',
+                  title: 'Write the opening line',
+                  day: dayKey(now),
+                  durationMinutes: 30,
+                  started: true,
+                ),
+              ],
+            ).encode();
+          case 'status':
+            return {
+              'screenTime': {'available': true, 'authorized': true},
+            };
+          case 'takeAction':
+            final action = pendingAction;
+            pendingAction = '';
+            return action.isEmpty ? null : action;
+          case 'save':
+            saved = Plan.decode(call.arguments as String);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: const FocousHome(android: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(saved?.session?.stepId, 'unfinished');
+      final seconds = saved?.session?.remaining(DateTime.now()).inSeconds;
+      expect(seconds, inInclusiveRange(295, 300));
+      expect(saved?.steps.single.durationMinutes, 30);
+    },
+  );
 }

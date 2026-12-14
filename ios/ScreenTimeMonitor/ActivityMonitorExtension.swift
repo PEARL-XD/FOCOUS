@@ -1,5 +1,6 @@
 import DeviceActivity
 import Foundation
+import UserNotifications
 import os
 
 final class ActivityMonitorExtension: DeviceActivityMonitor {
@@ -7,32 +8,57 @@ final class ActivityMonitorExtension: DeviceActivityMonitor {
 
   override func intervalDidStart(for activity: DeviceActivityName) {
     super.intervalDidStart(for: activity)
-    guard activity == ScreenTimeStorage.dailyActivity else { return }
+    guard ScreenTimeStorage.owns(activity) else { return }
     update { _ in }
   }
 
   override func intervalDidEnd(for activity: DeviceActivityName) {
     super.intervalDidEnd(for: activity)
-    guard activity == ScreenTimeStorage.dailyActivity else { return }
+    guard ScreenTimeStorage.owns(activity) else { return }
     update { _ in }
   }
 
   override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
     super.eventDidReachThreshold(event, activity: activity)
-    guard activity == ScreenTimeStorage.dailyActivity else { return }
-    update { state in
-      guard state.enabled, let rule = state.rules.first(where: { state.eventName(for: $0) == event }) else {
-        return
+    guard ScreenTimeStorage.owns(activity) else { return }
+    var nudge: ScreenTimeNudge?
+    let saved = update { state in
+      nudge = state.record(event)
+    }
+    if saved, let nudge { notify(nudge, event: event) }
+  }
+
+  private func notify(_ nudge: ScreenTimeNudge, event: DeviceActivityEvent.Name) {
+    let content = UNMutableNotificationContent()
+    content.title = nudge.title
+    content.sound = .default
+    if let step = ScreenTimeStorage.recoveryStep(at: Date()) {
+      content.categoryIdentifier = "focous.recovery"
+      content.body = step.started == true
+        ? "Try 5 more minutes on \(step.title)." : "Give \(step.title) just 5 minutes."
+      content.userInfo = ["stepId": step.id, "action": "focusStep"]
+    } else {
+      guard !nudge.hard else { return }
+      content.body = "Take a moment to decide where you want your time to go."
+      content.userInfo = ["action": "focus"]
+    }
+    let request = UNNotificationRequest(identifier: "focous.limit.\(event.rawValue)",
+                                        content: content, trigger: nil)
+    UNUserNotificationCenter.current().add(request) { [logger] error in
+      if let error {
+        logger.error("Could not send a limit reminder: \(error.localizedDescription, privacy: .private)")
       }
-      state.reached.insert(rule.id)
     }
   }
 
-  private func update(_ mutate: (inout ScreenTimeState) -> Void) {
+  @discardableResult
+  private func update(_ mutate: (inout ScreenTimeState) -> Void) -> Bool {
     do {
       _ = try ScreenTimeStorage.update(mutate)
+      return true
     } catch {
       logger.error("Could not update daily shields: \(error.localizedDescription, privacy: .private)")
+      return false
     }
   }
 }

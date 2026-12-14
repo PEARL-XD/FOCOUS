@@ -1,7 +1,10 @@
+import AlarmKit
+import AppIntents
 import Flutter
 import SwiftUI
 import UIKit
 import UserNotifications
+import os
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -10,6 +13,8 @@ import UserNotifications
   private let checkInDelegate = CheckInDelegate()
   private var pendingAction: String?
   private var channel: FlutterMethodChannel?
+  private var sharedPlan: String?
+  private var alarmWork: Task<Void, Never>?
 
   override func application(
     _ application: UIApplication,
@@ -19,14 +24,34 @@ import UserNotifications
       self?.pendingAction = action
       self?.channel?.invokeMethod("actionReady", arguments: nil)
     }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(alarmActionReady), name: .focousAlarmAction, object: nil
+    )
     notices.delegate = checkInDelegate
     notices.setNotificationCategories([
       UNNotificationCategory(
         identifier: "focous.step",
-        actions: [UNNotificationAction(identifier: "startStep", title: "Start step", options: [.foreground])],
+        actions: [
+          UNNotificationAction(identifier: "startStep", title: "Start step", options: [.foreground]),
+          UNNotificationAction(identifier: "quickStep", title: "Start 5 min", options: [.foreground]),
+          UNNotificationAction(identifier: "later", title: "Later", options: [.foreground]),
+        ],
+        intentIdentifiers: []
+      ),
+      UNNotificationCategory(
+        identifier: "focous.recovery",
+        actions: [UNNotificationAction(identifier: "focusStep", title: "Start 5 min", options: [.foreground])],
         intentIdentifiers: []
       )
     ])
+    let reminderVersion = "focous.step-notifications.version"
+    if UserDefaults.standard.integer(forKey: reminderVersion) < 2 {
+      updateStepReminders(from: [:], to: currentPlan())
+      UserDefaults.standard.set(2, forKey: reminderVersion)
+    }
+    if #available(iOS 26.0, *), AlarmManager.shared.authorizationState == .authorized {
+      reconcileAlarms()
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -49,7 +74,9 @@ import UserNotifications
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "load":
-      result(UserDefaults.standard.string(forKey: planKey))
+      let stored = UserDefaults.standard.string(forKey: planKey)
+      if let stored { syncPlan(stored) }
+      result(stored)
     case "save":
       guard let encoded = call.arguments as? String, let plan = decode(encoded) else {
         result(FlutterError(code: "save", message: "Invalid plan.", details: nil))
@@ -57,6 +84,7 @@ import UserNotifications
       }
       let previous = currentPlan()
       UserDefaults.standard.set(encoded, forKey: planKey)
+      syncPlan(encoded)
       updateStepReminders(from: previous, to: plan)
       let keys = ["checkIn", "checkInDay", "checkInHour", "checkInMinute"]
       if keys.contains(where: { (previous[$0] as? NSNumber) != (plan[$0] as? NSNumber) }) {
@@ -65,14 +93,14 @@ import UserNotifications
       result(nil)
     case "status":
       notices.getNotificationSettings { settings in
-        DispatchQueue.main.async {
+        Task { @MainActor in
           var device: [String: Any] = [
             "notifications": settings.authorizationStatus == .authorized ||
               settings.authorizationStatus == .provisional
           ]
           if #available(iOS 16.0, *) {
             do {
-              device["screenTime"] = try ScreenTimeController.shared.snapshot().platformValues
+              device["screenTime"] = try await ScreenTimeController.shared.restore().platformValues
             } catch {
               device["screenTime"] = ["available": true, "error": error.localizedDescription]
             }
@@ -87,7 +115,9 @@ import UserNotifications
     case "permission":
       requestNotifications(result)
     case "takeAction":
-      let action = pendingAction
+      let alarmAction = UserDefaults.standard.string(forKey: "focous.alarm-action")
+      UserDefaults.standard.removeObject(forKey: "focous.alarm-action")
+      let action = pendingAction ?? alarmAction
       pendingAction = nil
       result(action)
     case "wallpaper":
@@ -106,13 +136,17 @@ import UserNotifications
       result(FlutterError(code: "screenTime", message: "Open FOCOUS to manage app limits.", details: nil))
       return
     }
-    let host = UIHostingController(rootView: ScreenTimeView { [weak top] in
+    let screen = ScreenTimeView(onNotifications: { [weak self] done in
+      guard let self else { done(); return }
+      self.requestNotifications { _ in done() }
+    }) { [weak top] practicedLimit in
       guard let top = top else {
-        result(nil)
+        result(practicedLimit)
         return
       }
-      top.dismiss(animated: true) { result(nil) }
-    })
+      top.dismiss(animated: true) { result(practicedLimit) }
+    }
+    let host = UIHostingController(rootView: screen)
     host.modalPresentationStyle = .fullScreen
     top.present(host, animated: true)
   }
@@ -181,6 +215,7 @@ import UserNotifications
     let id: String
     let title: String
     let time: Date
+    let hard: Bool
   }
 
   private func scheduledSteps(_ plan: [String: Any]) -> [String: ScheduledStep] {
@@ -199,7 +234,8 @@ import UserNotifications
             let minute = step["startMinute"] as? Int, (0...1439).contains(minute),
             let time = formatter.date(from: day + " " + String(format: "%02d:%02d", minute / 60, minute % 60))
       else { continue }
-      result[id] = ScheduledStep(id: id, title: step["title"] as? String ?? "Your next step", time: time)
+      result[id] = ScheduledStep(id: id, title: step["title"] as? String ?? "Your next step",
+                                 time: time, hard: reminder == "hard")
     }
     return result
   }
@@ -221,18 +257,113 @@ import UserNotifications
         content.title = phase == -10 ? "Starts in 10 minutes"
           : phase == 10 ? "Ready to start your step?" : "A late start still counts"
         content.body = phase == 15 ? "A late start still moves you forward. \(step.title)" : step.title
-        content.userInfo = ["stepId": id, "action": phase == 15 ? "promptStep" : "viewStep"]
+        let quoteAction = step.hard && phase == 15 ? "hardQuote" : "promptStep"
+        content.userInfo = ["stepId": id, "action": phase == 15 ? quoteAction : "viewStep",
+                            "quoteAction": quoteAction]
         content.sound = .default
         let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
         notices.add(UNNotificationRequest(identifier: identifiers[index], content: content, trigger: trigger))
       }
     }
+    if old.filter({ $0.value.hard }) != new.filter({ $0.value.hard }) {
+      reconcileAlarms()
+    }
+  }
+
+  @objc private func alarmActionReady() {
+    channel?.invokeMethod("actionReady", arguments: nil)
+  }
+
+  private func reconcileAlarms() {
+    guard #available(iOS 26.0, *) else { return }
+    let previous = alarmWork
+    alarmWork = Task { @MainActor [weak self] in
+      await previous?.value
+      await self?.syncHardAlarms()
+    }
+  }
+
+  @available(iOS 26.0, *)
+  @MainActor
+  private func syncHardAlarms() async {
+    let manager = AlarmManager.shared
+    let defaults = UserDefaults.standard
+    let key = "focous.scheduled-alarms"
+    let now = Date()
+    let desired = scheduledSteps(currentPlan()).filter { $0.value.hard }
+    var stored = defaults.dictionary(forKey: key) as? [String: [String: String]] ?? [:]
+    let ids = Set((try? manager.alarms.map(\.id)) ?? [])
+    for (stepID, record) in stored {
+      let step = desired[stepID]
+      let unchanged = step.map { alarmFingerprint($0) == record["fingerprint"] } ?? false
+      if let id = record["id"].flatMap(UUID.init(uuidString:)), ids.contains(id) {
+        if unchanged { continue }
+        do {
+          try manager.cancel(id: id)
+        } catch {
+          // Keep the record so the next reconciliation can retry cancellation.
+          continue
+        }
+      }
+      stored.removeValue(forKey: stepID)
+    }
+    defaults.set(stored, forKey: key)
+
+    for step in desired.values where stored[step.id] == nil && step.time.addingTimeInterval(15 * 60) > now {
+      // The regular final notification stays scheduled unless the alarm is installed.
+      let alarmID = UUID()
+      let start = AlarmButton(text: "Start step", textColor: .white, systemImageName: "play.fill")
+      let stop = AlarmButton(text: "Later", textColor: .white, systemImageName: "xmark")
+      let title = LocalizedStringResource(stringLiteral: step.title)
+      let alert: AlarmPresentation.Alert
+      if #available(iOS 26.1, *) {
+        alert = AlarmPresentation.Alert(title: title, secondaryButton: start, secondaryButtonBehavior: .custom)
+      } else {
+        alert = AlarmPresentation.Alert(title: title, stopButton: stop, secondaryButton: start,
+                                        secondaryButtonBehavior: .custom)
+      }
+      let attributes = AlarmAttributes(presentation: AlarmPresentation(alert: alert),
+                                      metadata: StepAlarmMetadata(), tintColor: .green)
+      let configuration = AlarmManager.AlarmConfiguration.alarm(
+        schedule: .fixed(step.time.addingTimeInterval(15 * 60)), attributes: attributes,
+        stopIntent: StepAlarmIntent(stepID: step.id, alarmID: alarmID, start: false),
+        secondaryIntent: StepAlarmIntent(stepID: step.id, alarmID: alarmID, start: true)
+      )
+      do {
+        _ = try await manager.schedule(id: alarmID, configuration: configuration)
+        stored[step.id] = ["id": alarmID.uuidString, "fingerprint": alarmFingerprint(step)]
+        defaults.set(stored, forKey: key)
+        if scheduledSteps(currentPlan())[step.id] == step {
+          notices.removePendingNotificationRequests(withIdentifiers: ["focous.step.\(step.id).15"])
+        } else {
+          reconcileAlarms()
+        }
+      } catch {
+        let logger = Logger(subsystem: "com.focous.focous", category: "Reminders")
+        logger.error("Could not schedule a hard alarm: \(error.localizedDescription, privacy: .private)")
+      }
+    }
+  }
+
+  private func alarmFingerprint(_ step: ScheduledStep) -> String {
+    "\(step.time.timeIntervalSince1970) \(step.title)"
   }
 
   private func currentPlan() -> [String: Any] {
     guard let text = UserDefaults.standard.string(forKey: planKey) else { return [:] }
     return decode(text) ?? [:]
+  }
+
+  private func syncPlan(_ encoded: String) {
+    guard #available(iOS 16.0, *), sharedPlan != encoded else { return }
+    do {
+      try ScreenTimeStorage.savePlan(encoded)
+      sharedPlan = encoded
+    } catch {
+      let logger = Logger(subsystem: "com.focous.focous", category: "Reminders")
+      logger.error("Could not share the next step with Screen Time: \(error.localizedDescription, privacy: .private)")
+    }
   }
 
   private func decode(_ text: String) -> [String: Any]? {
@@ -271,15 +402,9 @@ import UserNotifications
     case "ice": palette = (rgb(22, 31, 44), rgb(174, 215, 255))
     default: palette = (rgb(23, 26, 20), rgb(213, 246, 117))
     }
-    let dayFormatter = DateFormatter()
-    dayFormatter.dateFormat = "yyyy-MM-dd"
-    dayFormatter.locale = Locale(identifier: "en_US_POSIX")
-    dayFormatter.calendar = Calendar(identifier: .gregorian)
-    let today = dayFormatter.string(from: date)
-    let next = (plan["steps"] as? [[String: Any]] ?? []).filter {
-      $0["done"] as? Bool != true && ($0["day"] as? String ?? "9999") <= today
-    }.sorted { ($0["day"] as? String ?? "") < ($1["day"] as? String ?? "") }.first
-    let step = next?["title"] as? String ?? plan["goal"] as? String ?? ""
+    let encoded = try? JSONSerialization.data(withJSONObject: plan)
+    let next = encoded.flatMap { try? JSONDecoder().decode(RecoveryPlan.self, from: $0) }
+    let step = next?.next(at: date)?.title ?? plan["goal"] as? String ?? ""
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true
@@ -314,6 +439,40 @@ import UserNotifications
   }
 }
 
+private extension Notification.Name {
+  static let focousAlarmAction = Notification.Name("focous.alarm-action-ready")
+}
+
+@available(iOS 26.0, *)
+private struct StepAlarmMetadata: AlarmMetadata {}
+
+@available(iOS 26.0, *)
+struct StepAlarmIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Open a FOCOUS step"
+  static let openAppWhenRun = true
+  static let isDiscoverable = false
+
+  @Parameter(title: "Step ID") var stepID: String
+  @Parameter(title: "Alarm ID") var alarmID: String
+  @Parameter(title: "Start step") var start: Bool
+
+  init() {}
+
+  init(stepID: String, alarmID: UUID, start: Bool) {
+    self.stepID = stepID
+    self.alarmID = alarmID.uuidString
+    self.start = start
+  }
+
+  @MainActor
+  func perform() async throws -> some IntentResult {
+    if start, let id = UUID(uuidString: alarmID) { try? AlarmManager.shared.stop(id: id) }
+    UserDefaults.standard.set("\(start ? "startStep" : "hardQuote"):\(stepID)", forKey: "focous.alarm-action")
+    NotificationCenter.default.post(name: .focousAlarmAction, object: nil)
+    return .result()
+  }
+}
+
 private final class CheckInDelegate: NSObject, UNUserNotificationCenterDelegate {
   var onOpen: ((String) -> Void)?
 
@@ -339,11 +498,17 @@ private final class CheckInDelegate: NSObject, UNUserNotificationCenterDelegate 
        response.actionIdentifier == UNNotificationDefaultActionIdentifier {
       DispatchQueue.main.async { self.onOpen?("week") }
     } else if let id = request.content.userInfo["stepId"] as? String {
-      let action = response.actionIdentifier == "startStep" ? "startStep"
-        : request.content.userInfo["action"] as? String
+      let action: String?
+      switch response.actionIdentifier {
+      case "startStep", "quickStep", "focusStep": action = response.actionIdentifier
+      case "later": action = request.content.userInfo["quoteAction"] as? String
+      default: action = request.content.userInfo["action"] as? String
+      }
       if let action = action {
         DispatchQueue.main.async { self.onOpen?("\(action):\(id)") }
       }
+    } else if request.content.userInfo["action"] as? String == "focus" {
+      DispatchQueue.main.async { self.onOpen?("focus") }
     }
     completionHandler()
   }

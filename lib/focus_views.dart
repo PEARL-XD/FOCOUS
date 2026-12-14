@@ -59,7 +59,13 @@ class FocusView extends StatelessWidget {
           caption: 'Decide how much time distractions get.',
         ),
         if (!android)
-          _ScreenTimeCard(status: status.screenTime, onManage: onOpenScreenTime)
+          TutorialTarget(
+            highlighted: highlightAddApp,
+            child: _ScreenTimeCard(
+              status: status.screenTime,
+              onManage: onOpenScreenTime,
+            ),
+          )
         else ...[
           const SectionTitle('Default app mode'),
           const SizedBox(height: 8),
@@ -367,7 +373,11 @@ class _ScreenTimeCard extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  status.running ? 'Hard Mode is active' : 'Screen Time',
+                  status.running
+                      ? status.hasHardRules
+                            ? 'Hard Mode is active'
+                            : 'Reminders are active'
+                      : 'Screen Time',
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w900,
@@ -381,7 +391,7 @@ class _ScreenTimeCard extends StatelessWidget {
           if (status.available) ...[
             const SizedBox(height: 6),
             const Text(
-              'Hard Mode shields an app when its daily time runs out.',
+              'Set daily limits, shared budgets, or scheduled focus blocks.',
               style: TextStyle(color: muted, height: 1.4),
             ),
             const SizedBox(height: 12),

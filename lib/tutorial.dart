@@ -5,11 +5,13 @@ class TutorialBanner extends StatelessWidget {
     super.key,
     required this.stage,
     required this.tab,
+    this.screenTime = false,
     required this.onClose,
   });
 
   final TutorialStage stage;
   final int tab;
+  final bool screenTime;
   final VoidCallback onClose;
 
   @override
@@ -33,7 +35,9 @@ class TutorialBanner extends StatelessWidget {
         '3 of 3',
         'Set an app limit',
         tab == 2
-            ? 'Tap Add app, pick a distraction, and save its daily limit.'
+            ? screenTime
+                  ? 'Open App limits, then choose and save an app using Screen Time.'
+                  : 'Tap Add app, pick a distraction, and save its daily limit.'
             : 'Open Focus to give a distracting app a daily time limit.',
       ),
       TutorialStage.done => (

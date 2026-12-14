@@ -204,7 +204,10 @@ class _SetupGuideState extends State<SetupGuide> {
                 pauseAtMillis: _limits.isEmpty ? null : plan.pauseAtMillis,
               );
     try {
-      final showTutorial = !skip && widget.android && !plan.onboardingComplete;
+      final showTutorial =
+          !skip &&
+          (widget.android || widget.status.screenTime.available) &&
+          !plan.onboardingComplete;
       await widget.onFinish(
         updated.copyWith(
           onboardingComplete: true,
@@ -274,7 +277,9 @@ class _SetupGuideState extends State<SetupGuide> {
   String get _buttonText => switch (_stage) {
     _Stage.recap => 'Choose a direction',
     _Stage.apps when _limits.isEmpty => 'Continue without app limits',
-    _Stage.guide when widget.android && !widget.plan.onboardingComplete =>
+    _Stage.guide
+        when (widget.android || widget.status.screenTime.available) &&
+            !widget.plan.onboardingComplete =>
       'Start tutorial',
     _Stage.guide => 'Open FOCOUS',
     _ => 'Continue',
@@ -600,7 +605,8 @@ class _SetupGuideState extends State<SetupGuide> {
   ];
 
   List<Widget> _guide() => [
-    if (widget.android && !widget.plan.onboardingComplete)
+    if ((widget.android || widget.status.screenTime.available) &&
+        !widget.plan.onboardingComplete)
       const _GuideItem(
         Icons.touch_app_outlined,
         'Try it on your dashboard',

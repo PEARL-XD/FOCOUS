@@ -326,7 +326,9 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
               const SizedBox(height: 8),
               Text(
                 _reminder == StepReminder.hard
-                    ? 'Pings 10 minutes before and after. At 15 minutes, it rings and vibrates until you start or dismiss. Dismissing shows a 10-second message.'
+                    ? widget.android
+                          ? 'Pings 10 minutes before and after. At 15 minutes, it rings and vibrates until you start or dismiss. Dismissing shows a 10-second message.'
+                          : 'Pings 10 minutes before and after. At 15 minutes, iOS 26 can ring with alarm permission. Other iPhones use a notification. Open the final alert for a 10-second prompt.'
                     : 'Pings 10 minutes before and after. A motivational prompt follows at 15 minutes.',
                 style: const TextStyle(color: muted),
               ),

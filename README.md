@@ -59,18 +59,23 @@ ScreenTimeMonitor. TestFlight requires App Store signing and Apple's Family
 Controls distribution approval for both targets.
 [Apple Family Controls setup](https://developer.apple.com/documentation/xcode/configuring-family-controls)
 
-## First iPhone test
+## Test on an iPhone
 
-- Complete onboarding. Add a step in Today or Week, start its timer, and mark
-  it done. Try a weekly check-in and a scheduled step notification.
-- On iOS 16 or later, open **Focus → Set up Screen Time** and allow access.
-  Choose a test app, give it a one-minute limit, and turn on **Hard Mode**.
-- Reach the limit with FOCOUS in the background. Check that Screen Time shields
-  the test app and that Today shows the monitored app count when you return.
-- Pause Hard Mode in FOCOUS and confirm that the shield clears. Re-enable it,
-  edit or remove a limit, and check the next local day's reset.
-- In Settings, try exporting the wallpaper through the iPhone share sheet.
+- Complete the interactive tutorial using Today and the Screen Time picker.
+  Check that saving an app limit completes the tutorial.
+- Start protection with a one-minute Hard Mode limit. Reach the limit, force
+  quit FOCOUS, then open it again. Verify that the app selection, its limit, and
+  the active shield are still present. An existing selection that the previous
+  build already erased must be picked again once.
+- Try a Reminder limit, distinct weekend limits, two apps sharing a budget,
+  and a focus block that crosses midnight. Check that a delayed pause clears
+  the shield after its countdown while FOCOUS remains open.
+- Leave a step unfinished, reach a limit, then use **Start 5 min** from the
+  notification. Check that the timer resumes the right step. Try **Later** on a
+  scheduled step notification. On iOS 26 or later, grant alarm access and check
+  that a hard reminder rings 15 minutes after its scheduled time.
 
-This preview covers individual iPhone daily limits and Apple's Screen Time
-shield. Scheduled focus blocks, separate weekday and weekend budgets, shared
-budgets, per-app modes, and the pause countdown are currently Android features.
+iOS uses Apple's shield and sends recovery nudges when a usage limit is
+reached. Android also shows nudges on app opens and can start a step from
+the blocking overlay. On iOS, Settings exports the wallpaper for manual
+application, and the onboarding usage history remains Android-only.

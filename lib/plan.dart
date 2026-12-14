@@ -479,12 +479,13 @@ class ScreenTimeStatus {
     this.available = false,
     this.authorized = false,
     this.running = false,
+    this.hasHardRules = true,
     this.limitCount = 0,
     this.shieldedCount = 0,
     this.error,
   });
 
-  final bool available, authorized, running;
+  final bool available, authorized, running, hasHardRules;
   final int limitCount, shieldedCount;
   final String? error;
 
@@ -493,6 +494,7 @@ class ScreenTimeStatus {
         available: value['available'] == true,
         authorized: value['authorized'] == true,
         running: value['running'] == true,
+        hasHardRules: value['hasHardRules'] != false,
         limitCount: value['limitCount'] as int? ?? 0,
         shieldedCount: value['shieldedCount'] as int? ?? 0,
         error: value['error'] as String?,
@@ -574,7 +576,8 @@ class FocousDevice {
     );
   }
 
-  Future<void> openScreenTime() => _channel.invokeMethod('screenTime');
+  Future<bool> openScreenTime() async =>
+      await _channel.invokeMethod<bool>('screenTime') ?? false;
 
   Future<void> applyWallpaper() => _channel.invokeMethod('wallpaper');
 

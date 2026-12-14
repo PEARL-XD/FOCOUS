@@ -53,13 +53,14 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
       .firstOrNull;
 
   bool get _android => widget.android ?? Platform.isAndroid;
+  bool get _supportsTutorial => _android || _status.screenTime.available;
 
   Step? get _tutorialStep => _plan.steps
       .where((step) => step.id == _plan.tutorial?.stepId && !step.done)
       .firstOrNull;
 
   TutorialStage? get _tutorialStage {
-    if (!_android) return null;
+    if (!_supportsTutorial) return null;
     final stage = _plan.tutorial?.stage;
     if (stage == TutorialStage.startTimer && _tutorialStep == null) {
       return TutorialStage.addStep;
@@ -159,8 +160,15 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
 
   Future<void> _openScreenTime() async {
     try {
-      await _device.openScreenTime();
-      if (mounted) await _refresh();
+      final savedLimit = await _device.openScreenTime();
+      if (!mounted) return;
+      if (savedLimit && _tutorialStage == TutorialStage.appLimit) {
+        await _update(
+          _plan.copyWith(tutorial: const TutorialProgress(TutorialStage.done)),
+        );
+      } else {
+        await _refresh();
+      }
     } on PlatformException catch (error) {
       if (mounted) _notice(error.message ?? 'Could not open Screen Time.');
     }
@@ -279,7 +287,7 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
       _plan.copyWith(
         steps: [...steps, updated],
         session: reset ? null : _plan.session,
-        recoveryStepId: _android && smaller && !updated.done
+        recoveryStepId: smaller && !updated.done
             ? updated.id
             : _plan.recoveryStepId,
         tutorial: tutorial,
@@ -434,11 +442,15 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
     final step = _plan.steps.where((item) => item.id == parts[1]).firstOrNull;
     if (step == null || step.done) return;
     if (parts.first == 'focusStep') {
-      if (_android && _plan.focusStep(DateTime.now())?.id != step.id) {
+      if (_plan.focusStep(DateTime.now())?.id != step.id) {
         setState(() => _tab = 0);
         _notice('Your next step has changed.');
         return;
       }
+      await _beginSession(selected: step, quick: true);
+      return;
+    }
+    if (parts.first == 'quickStep') {
       await _beginSession(selected: step, quick: true);
       return;
     }
@@ -473,9 +485,7 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
   }) async {
     final now = DateTime.now();
     final candidate =
-        selected ??
-        (_android ? _plan.focusStep(now) : null) ??
-        _plan.nextStep(now, dueOnly: quick);
+        selected ?? _plan.focusStep(now) ?? _plan.nextStep(now, dueOnly: quick);
     if (candidate == null) {
       if (!quick || _plan.nextStep(now) == null) await _editStep();
       return;
@@ -703,7 +713,7 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
         sessionStep: _sessionStep,
         tutorialStage: tutorial,
         tutorialStep: practiceStep,
-        focusStep: _android ? _plan.focusStep(now) : null,
+        focusStep: _plan.focusStep(now),
         remaining: _remaining,
         onEditGoal: _editGoal,
         onAddStep: _editStep,
@@ -749,7 +759,7 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
         onPermission: _permission,
         onWallpaper: _wallpaper,
         onSetup: () => setState(() => _setupOpen = true),
-        onTutorial: _android ? _startTutorial : null,
+        onTutorial: _supportsTutorial ? _startTutorial : null,
       ),
     ];
     return Scaffold(
@@ -778,6 +788,7 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
               TutorialBanner(
                 stage: tutorial,
                 tab: _tab,
+                screenTime: !_android,
                 onClose: _closeTutorial,
               ),
             Expanded(
