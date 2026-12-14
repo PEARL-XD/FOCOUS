@@ -22,6 +22,12 @@
 		F0C000000000000000000007 /* ScreenTimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C000000000000000000006 /* ScreenTimeView.swift */; };
 		F0C000000000000000000009 /* ActivityMonitorExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C000000000000000000008 /* ActivityMonitorExtension.swift */; };
 		F0C00000000000000000000B /* ScreenTimeMonitor.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F0C00000000000000000000A /* ScreenTimeMonitor.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F0C100000000000000000001 /* ReminderTone.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000007 /* ReminderTone.swift */; };
+		F0C100000000000000000002 /* ReminderTone.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000007 /* ReminderTone.swift */; };
+		F0C100000000000000000003 /* focous-reminder.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000008 /* focous-reminder.wav */; };
+		F0C100000000000000000004 /* focous-urgent.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000009 /* focous-urgent.wav */; };
+		F0C100000000000000000005 /* focous-reminder.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000008 /* focous-reminder.wav */; };
+		F0C100000000000000000006 /* focous-urgent.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000009 /* focous-urgent.wav */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -92,6 +98,9 @@
 		F0C000000000000000000011 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		F0C000000000000000000012 /* Monitor.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Monitor.xcconfig; sourceTree = "<group>"; };
 		F0C00000000000000000000A /* ScreenTimeMonitor.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ScreenTimeMonitor.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0C100000000000000000007 /* ReminderTone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderTone.swift; sourceTree = "<group>"; };
+		F0C100000000000000000008 /* focous-reminder.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "focous-reminder.wav"; path = "Sounds/focous-reminder.wav"; sourceTree = "<group>"; };
+		F0C100000000000000000009 /* focous-urgent.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "focous-urgent.wav"; path = "Sounds/focous-urgent.wav"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -178,6 +187,9 @@
 			isa = PBXGroup;
 			children = (
 				F0C000000000000000000001 /* ScreenTimeState.swift */,
+				F0C100000000000000000007 /* ReminderTone.swift */,
+				F0C100000000000000000008 /* focous-reminder.wav */,
+				F0C100000000000000000009 /* focous-urgent.wav */,
 			);
 			path = ScreenTimeShared;
 			sourceTree = "<group>";
@@ -244,6 +256,7 @@
 			buildPhases = (
 				F0C000000000000000000017 /* Sources */,
 				F0C000000000000000000013 /* Frameworks */,
+				F0C10000000000000000000A /* Resources */,
 			);
 			buildRules = (
 			);
@@ -313,6 +326,17 @@
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+				F0C100000000000000000003 /* focous-reminder.wav in Resources */,
+				F0C100000000000000000004 /* focous-urgent.wav in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0C10000000000000000000A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0C100000000000000000005 /* focous-reminder.wav in Resources */,
+				F0C100000000000000000006 /* focous-urgent.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -369,6 +393,7 @@
 				F0C000000000000000000005 /* ScreenTimeController.swift in Sources */,
 				F0C000000000000000000007 /* ScreenTimeView.swift in Sources */,
 				F0C000000000000000000002 /* ScreenTimeState.swift in Sources */,
+				F0C100000000000000000001 /* ReminderTone.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
@@ -380,6 +405,7 @@
 			files = (
 				F0C000000000000000000009 /* ActivityMonitorExtension.swift in Sources */,
 				F0C000000000000000000003 /* ScreenTimeState.swift in Sources */,
+				F0C100000000000000000002 /* ReminderTone.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -86,7 +86,7 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
     });
     _load();
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_plan.session != null) _updateTimer();
+      if (_plan.session != null) _updateTimer(live: true);
       if (_android && _tab == 2) {
         final now = DateTime.now();
         final countingDown =
@@ -144,6 +144,8 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
       switch (action) {
         case 'focus':
           setState(() => _tab = 2);
+        case 'today':
+          setState(() => _tab = 0);
         case 'week':
           setState(() => _tab = 1);
           if (mounted) _review();
@@ -509,6 +511,7 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
       return;
     }
     final minutes = quick ? 5 : step.durationMinutes;
+    if (!_android) unawaited(HapticFeedback.heavyImpact());
     await _update(
       _plan.copyWith(
         steps: [
@@ -534,8 +537,16 @@ class _FocousHomeState extends State<FocousHome> with WidgetsBindingObserver {
 
   Future<void> _endSession() => _update(_plan.copyWith(session: null));
 
-  void _updateTimer() {
+  void _updateTimer({bool live = false}) {
     final remaining = _plan.session?.remaining(DateTime.now()) ?? Duration.zero;
+    if (live &&
+        !_android &&
+        !_status.notifications &&
+        _remaining > Duration.zero &&
+        remaining == Duration.zero &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      unawaited(HapticFeedback.mediumImpact());
+    }
     if (_remaining.inSeconds != remaining.inSeconds ||
         (remaining == Duration.zero && _remaining != Duration.zero)) {
       setState(() => _remaining = remaining);

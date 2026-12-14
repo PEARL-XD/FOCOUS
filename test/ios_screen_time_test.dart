@@ -78,7 +78,17 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final now = DateTime.now();
       var pendingAction = 'focusStep:unfinished';
+      final haptics = <Object?>[];
       Plan? saved;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          haptics.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
           case 'load':
@@ -120,6 +130,7 @@ void main() {
       final seconds = saved?.session?.remaining(DateTime.now()).inSeconds;
       expect(seconds, inInclusiveRange(295, 300));
       expect(saved?.steps.single.durationMinutes, 30);
+      expect(haptics, ['HapticFeedbackType.heavyImpact']);
     },
   );
 }

@@ -31,7 +31,8 @@ final class ActivityMonitorExtension: DeviceActivityMonitor {
   private func notify(_ nudge: ScreenTimeNudge, event: DeviceActivityEvent.Name) {
     let content = UNMutableNotificationContent()
     content.title = nudge.title
-    content.sound = .default
+    let tone: ReminderTone = nudge.hard ? .urgent : .reminder
+    content.sound = tone.notificationSound
     if let step = ScreenTimeStorage.recoveryStep(at: Date()) {
       content.categoryIdentifier = "focous.recovery"
       content.body = step.started == true
@@ -42,6 +43,7 @@ final class ActivityMonitorExtension: DeviceActivityMonitor {
       content.body = "Take a moment to decide where you want your time to go."
       content.userInfo = ["action": "focus"]
     }
+    content.userInfo["urgentCue"] = nudge.hard
     let request = UNNotificationRequest(identifier: "focous.limit.\(event.rawValue)",
                                         content: content, trigger: nil)
     UNUserNotificationCenter.current().add(request) { [logger] error in

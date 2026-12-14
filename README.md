@@ -72,8 +72,11 @@ Controls distribution approval for both targets.
   the shield after its countdown while FOCOUS remains open.
 - Leave a step unfinished, reach a limit, then use **Start 5 min** from the
   notification. Check that the timer resumes the right step. Try **Later** on a
-  scheduled step notification. On iOS 26 or later, grant alarm access and check
-  that a hard reminder rings 15 minutes after its scheduled time.
+  scheduled step notification. Listen for the reminder at the scheduled start
+  time and feel the haptic when starting the timer. On iOS 26 or later, grant
+  alarm access and check the stronger hard alarm 15 minutes after the step's
+  scheduled time. iOS controls alert vibration while the app is in the
+  background. Check Settings → Sounds & Haptics if those alerts are quiet.
 
 iOS uses Apple's shield and sends recovery nudges when a usage limit is
 reached. Android also shows nudges on app opens and can start a step from

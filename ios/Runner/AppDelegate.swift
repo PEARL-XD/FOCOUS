@@ -45,9 +45,12 @@ import os
       )
     ])
     let reminderVersion = "focous.step-notifications.version"
-    if UserDefaults.standard.integer(forKey: reminderVersion) < 2 {
-      updateStepReminders(from: [:], to: currentPlan())
-      UserDefaults.standard.set(2, forKey: reminderVersion)
+    if UserDefaults.standard.integer(forKey: reminderVersion) < 3 {
+      let plan = currentPlan()
+      updateStepReminders(from: [:], to: plan, syncAlarms: false)
+      updateTimerReminder(from: [:], to: plan)
+      scheduleCheckIn(plan)
+      UserDefaults.standard.set(3, forKey: reminderVersion)
     }
     if #available(iOS 26.0, *), AlarmManager.shared.authorizationState == .authorized {
       reconcileAlarms()
@@ -86,6 +89,7 @@ import os
       UserDefaults.standard.set(encoded, forKey: planKey)
       syncPlan(encoded)
       updateStepReminders(from: previous, to: plan)
+      updateTimerReminder(from: previous, to: plan)
       let keys = ["checkIn", "checkInDay", "checkInHour", "checkInMinute"]
       if keys.contains(where: { (previous[$0] as? NSNumber) != (plan[$0] as? NSNumber) }) {
         scheduleCheckIn(plan)
@@ -184,6 +188,7 @@ import os
                 let plan = self.currentPlan()
                 self.scheduleCheckIn(plan)
                 self.updateStepReminders(from: [:], to: plan)
+                self.updateTimerReminder(from: [:], to: plan)
               }
               result(nil)
             }
@@ -203,7 +208,7 @@ import os
     let content = UNMutableNotificationContent()
     content.title = "Weekly check-in"
     content.body = "Review what got done. Finish a step, make it smaller, or move it."
-    content.sound = .default
+    content.sound = ReminderTone.reminder.notificationSound
     let trigger = UNCalendarNotificationTrigger(
       dateMatching: DateComponents(hour: hour, minute: minute, weekday: day % 7 + 1),
       repeats: true
@@ -216,6 +221,40 @@ import os
     let title: String
     let time: Date
     let hard: Bool
+  }
+
+  private struct TimerReminder: Equatable {
+    let title: String
+    let end: Date
+
+    init?(_ plan: [String: Any]) {
+      guard let session = plan["session"] as? [String: Any],
+            let id = session["stepId"] as? String,
+            let endMillis = session["endMillis"] as? NSNumber,
+            let steps = plan["steps"] as? [[String: Any]],
+            let step = steps.first(where: { $0["id"] as? String == id && $0["done"] as? Bool != true })
+      else { return nil }
+      title = step["title"] as? String ?? "Your step"
+      end = Date(timeIntervalSince1970: endMillis.doubleValue / 1000)
+    }
+  }
+
+  private func updateTimerReminder(from previous: [String: Any], to plan: [String: Any]) {
+    let next = TimerReminder(plan)
+    guard TimerReminder(previous) != next else { return }
+    let id = "focous.timer-ended"
+    notices.removePendingNotificationRequests(withIdentifiers: [id])
+    notices.removeDeliveredNotifications(withIdentifiers: [id])
+    guard let next, next.end > Date() else { return }
+    let content = UNMutableNotificationContent()
+    content.title = "Focus timer finished"
+    content.body = "Check in on \(next.title). Mark it done or keep going."
+    content.sound = ReminderTone.reminder.notificationSound
+    content.userInfo = ["action": "today", "successCue": true]
+    let trigger = UNTimeIntervalNotificationTrigger(
+      timeInterval: max(1, next.end.timeIntervalSinceNow), repeats: false
+    )
+    notices.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
   }
 
   private func scheduledSteps(_ plan: [String: Any]) -> [String: ScheduledStep] {
@@ -240,10 +279,12 @@ import os
     return result
   }
 
-  private func updateStepReminders(from previous: [String: Any], to current: [String: Any]) {
+  private func updateStepReminders(
+    from previous: [String: Any], to current: [String: Any], syncAlarms: Bool = true
+  ) {
     let old = scheduledSteps(previous)
     let new = scheduledSteps(current)
-    let phases = [-10, 10, 15]
+    let phases = [-10, 0, 10, 15]
     for id in Set(old.keys).union(new.keys) where old[id] != new[id] {
       let identifiers = phases.map { "focous.step.\(id).\($0)" }
       notices.removePendingNotificationRequests(withIdentifiers: identifiers)
@@ -254,19 +295,24 @@ import os
         guard date > Date() else { continue }
         let content = UNMutableNotificationContent()
         content.categoryIdentifier = "focous.step"
-        content.title = phase == -10 ? "Starts in 10 minutes"
-          : phase == 10 ? "Ready to start your step?" : "A late start still counts"
+        switch phase {
+        case -10: content.title = "Starts in 10 minutes"
+        case 0: content.title = "Time to start"
+        case 10: content.title = "Ready to start your step?"
+        default: content.title = "A late start still counts"
+        }
         content.body = phase == 15 ? "A late start still moves you forward. \(step.title)" : step.title
         let quoteAction = step.hard && phase == 15 ? "hardQuote" : "promptStep"
+        let urgent = step.hard && phase == 15
         content.userInfo = ["stepId": id, "action": phase == 15 ? quoteAction : "viewStep",
-                            "quoteAction": quoteAction]
-        content.sound = .default
+                            "quoteAction": quoteAction, "urgentCue": urgent, "successCue": phase == 0]
+        content.sound = (urgent ? ReminderTone.urgent : .reminder).notificationSound
         let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
         notices.add(UNNotificationRequest(identifier: identifiers[index], content: content, trigger: trigger))
       }
     }
-    if old.filter({ $0.value.hard }) != new.filter({ $0.value.hard }) {
+    if syncAlarms && old.filter({ $0.value.hard }) != new.filter({ $0.value.hard }) {
       reconcileAlarms()
     }
   }
@@ -293,12 +339,21 @@ import os
     let now = Date()
     let desired = scheduledSteps(currentPlan()).filter { $0.value.hard }
     var stored = defaults.dictionary(forKey: key) as? [String: [String: String]] ?? [:]
-    let ids = Set((try? manager.alarms.map(\.id)) ?? [])
+    let ids: Set<UUID>
+    do {
+      ids = Set(try manager.alarms.map(\.id))
+    } catch {
+      guard stored.isEmpty else { return }
+      ids = []
+    }
     for (stepID, record) in stored {
       let step = desired[stepID]
       let unchanged = step.map { alarmFingerprint($0) == record["fingerprint"] } ?? false
       if let id = record["id"].flatMap(UUID.init(uuidString:)), ids.contains(id) {
-        if unchanged { continue }
+        if unchanged {
+          notices.removePendingNotificationRequests(withIdentifiers: ["focous.step.\(stepID).15"])
+          continue
+        }
         do {
           try manager.cancel(id: id)
         } catch {
@@ -328,7 +383,8 @@ import os
       let configuration = AlarmManager.AlarmConfiguration.alarm(
         schedule: .fixed(step.time.addingTimeInterval(15 * 60)), attributes: attributes,
         stopIntent: StepAlarmIntent(stepID: step.id, alarmID: alarmID, start: false),
-        secondaryIntent: StepAlarmIntent(stepID: step.id, alarmID: alarmID, start: true)
+        secondaryIntent: StepAlarmIntent(stepID: step.id, alarmID: alarmID, start: true),
+        sound: .named(ReminderTone.urgent.rawValue)
       )
       do {
         _ = try await manager.schedule(id: alarmID, configuration: configuration)
@@ -347,7 +403,7 @@ import os
   }
 
   private func alarmFingerprint(_ step: ScheduledStep) -> String {
-    "\(step.time.timeIntervalSince1970) \(step.title)"
+    "\(step.time.timeIntervalSince1970) \(ReminderTone.urgent.rawValue) \(step.title)"
   }
 
   private func currentPlan() -> [String: Any] {
@@ -481,6 +537,22 @@ private final class CheckInDelegate: NSObject, UNUserNotificationCenterDelegate 
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    let request = notification.request
+    if request.identifier.hasPrefix("focous.") {
+      let info = request.content.userInfo
+      let feedback: UINotificationFeedbackGenerator.FeedbackType
+      if info["urgentCue"] as? Bool == true {
+        feedback = .error
+      } else if info["successCue"] as? Bool == true {
+        feedback = .success
+      } else {
+        feedback = .warning
+      }
+      DispatchQueue.main.async {
+        guard UIApplication.shared.applicationState == .active else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(feedback)
+      }
+    }
     if #available(iOS 14.0, *) {
       completionHandler([.banner, .sound])
     } else {
@@ -507,8 +579,9 @@ private final class CheckInDelegate: NSObject, UNUserNotificationCenterDelegate 
       if let action = action {
         DispatchQueue.main.async { self.onOpen?("\(action):\(id)") }
       }
-    } else if request.content.userInfo["action"] as? String == "focus" {
-      DispatchQueue.main.async { self.onOpen?("focus") }
+    } else if let action = request.content.userInfo["action"] as? String,
+              ["focus", "today"].contains(action) {
+      DispatchQueue.main.async { self.onOpen?(action) }
     }
     completionHandler()
   }
