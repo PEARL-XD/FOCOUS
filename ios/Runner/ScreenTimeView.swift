@@ -38,143 +38,12 @@ struct ScreenTimeView: View {
         if snapshot == nil && error == nil {
           ProgressView("Loading Screen Time")
         } else if authorized {
-          Section {
-            Button {
-              run { try controller.toggleProtection() }
-            } label: {
-              Label(snapshot?.state.pauseAt != nil ? "Cancel pause" :
-                running ? "Pause protection" : "Start protection", systemImage: "lock.shield")
-            }
-            .disabled(rules.isEmpty)
-            if let deadline = snapshot?.state.pauseAt {
-              TimelineView(.periodic(from: .now, by: 1)) { context in
-                let seconds = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
-                Text("Protection pauses in \(seconds) s.")
-                  .monospacedDigit()
-              }
-            }
-            Picker("Pause delay", selection: Binding(get: { settings.pauseDelay }, set: { seconds in
-              run { try controller.changePauseDelay(seconds) }
-            })) {
-              Text("Off").tag(0)
-              Text("15 seconds").tag(15)
-              Text("30 seconds").tag(30)
-              Text("1 minute").tag(60)
-              Text("5 minutes").tag(300)
-            }
-          } footer: {
-            Text("Keep FOCOUS open for the countdown. If you leave, the pause takes effect when FOCOUS or Screen Time next runs.")
-          }
-          Section {
-            Button {
-              pickingApps = true
-            } label: {
-              Label("Choose apps", systemImage: "plus")
-            }
-            if rules.isEmpty {
-              Text("Choose the apps you want to limit.")
-                .foregroundStyle(.secondary)
-            }
-            if !notificationsAllowed && rules.contains(where: { $0.effectiveMode == .reminder }) {
-              Button("Allow limit notifications") {
-                onNotifications { reload() }
-              }
-            }
-            ForEach(rules) { rule in
-              Button {
-                editingRule = rule
-              } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                  Label(rule.application)
-                    .foregroundStyle(.primary)
-                  Text(ruleDetail(rule))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-              }
-              .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button("Remove limit", role: .destructive) {
-                  run { try controller.remove(rule.id) }
-                }
-              }
-            }
-          } header: {
-            Text("Daily app limits")
-          } footer: {
-            if #available(iOS 17.4, *) {
-              Text("Daily limits reset at midnight. Reminder mode sends a notification when the limit is reached. Hard Mode shields the app.")
-            } else {
-              Text("Daily budgets reset at midnight. On this iOS version, counting begins when protection starts or a monitored limit changes.")
-            }
-          }
-          Section("Shared budgets") {
-            ForEach(settings.budgets) { budget in
-              Button {
-                editingBudget = budget
-              } label: {
-                VStack(alignment: .leading) {
-                  Text(budget.name)
-                  Text("\(budget.minutes) min shared by \(budget.apps.count) apps")
-                    .font(.caption).foregroundStyle(.secondary)
-                }
-              }
-              .swipeActions(allowsFullSwipe: false) {
-                Button("Delete", role: .destructive) { run { try controller.removeBudget(budget.id) } }
-              }
-            }
-            Button { editingBudget = ScreenTimeBudget(name: "") } label: {
-              Label("Add shared budget", systemImage: "plus")
-            }
-            .disabled(rules.count < 2)
-          }
-          Section {
-            ForEach(settings.blocks) { block in
-              Button {
-                editingBlock = block
-              } label: {
-                VStack(alignment: .leading) {
-                  Text(block.name)
-                  Text("\(timeLabel(block.start)) – \(timeLabel(block.end)) · \(block.days.count) days")
-                    .font(.caption).foregroundStyle(.secondary)
-                }
-              }
-              .swipeActions(allowsFullSwipe: false) {
-                Button("Delete", role: .destructive) { run { try controller.removeBlock(block.id) } }
-              }
-            }
-            Button { editingBlock = ScreenTimeBlock(name: "") } label: {
-              Label("Add focus block", systemImage: "plus")
-            }
-            .disabled(rules.isEmpty)
-          } header: {
-            Text("Scheduled focus blocks")
-          } footer: {
-            Text("A focus block shields its chosen apps even when they still have time left in their daily budget.")
-          }
+          protectionSection
+          appLimitsSection
+          sharedBudgetsSection
+          focusBlocksSection
         } else {
-          Section {
-            Text(rules.isEmpty
-              ? "Allow FOCOUS to use Screen Time. Apple’s picker lets you choose which apps FOCOUS can limit."
-              : "Your limits are saved. Restore Screen Time access to manage them.")
-              .foregroundStyle(.secondary)
-            Button {
-              requestingAccess = true
-              Task {
-                defer { requestingAccess = false }
-                do {
-                  snapshot = try await controller.authorize()
-                  error = nil
-                } catch {
-                  self.error = error.localizedDescription
-                }
-              }
-            } label: {
-              Label("Allow Screen Time access", systemImage: "hourglass")
-            }
-            .disabled(requestingAccess)
-          } header: {
-            Text("Screen Time access")
-          }
+          accessSection
         }
         if let error = error {
           Section {
@@ -210,12 +79,14 @@ struct ScreenTimeView: View {
         let unavailable = settings.budgets.filter { $0.id != budget.id }.reduce(into: Set<UUID>()) {
           $0.formUnion($1.apps)
         }
-        SharedBudgetSheet(budget: budget, rules: rules.filter { !unavailable.contains($0.id) }) {
-          run { try controller.saveBudget($0) }
+        SharedBudgetSheet(budget: budget, rules: rules.filter { !unavailable.contains($0.id) }) { edited in
+          run { try controller.saveBudget(edited) }
         }
       }
       .sheet(item: $editingBlock) { block in
-        FocusBlockSheet(block: block, rules: rules) { run { try controller.saveBlock($0) } }
+        FocusBlockSheet(block: block, rules: rules) { edited in
+          run { try controller.saveBlock(edited) }
+        }
       }
       .task { await restore() }
       .task(id: snapshot?.state.pauseAt) {
@@ -231,6 +102,162 @@ struct ScreenTimeView: View {
     }
     .tint(Color(red: 0.84, green: 0.96, blue: 0.46))
     .preferredColorScheme(.dark)
+  }
+
+  private var protectionSection: some View {
+    Section {
+      Button {
+        run { try controller.toggleProtection() }
+      } label: {
+        Label(snapshot?.state.pauseAt != nil ? "Cancel pause" :
+          running ? "Pause protection" : "Start protection", systemImage: "lock.shield")
+      }
+      .disabled(rules.isEmpty)
+      if let deadline = snapshot?.state.pauseAt {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+          let seconds = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
+          Text("Protection pauses in \(seconds) s.")
+            .monospacedDigit()
+        }
+      }
+      Picker("Pause delay", selection: Binding(get: { settings.pauseDelay }, set: { seconds in
+        run { try controller.changePauseDelay(seconds) }
+      })) {
+        Text("Off").tag(0)
+        Text("15 seconds").tag(15)
+        Text("30 seconds").tag(30)
+        Text("1 minute").tag(60)
+        Text("5 minutes").tag(300)
+      }
+    } footer: {
+      Text("Keep FOCOUS open for the countdown. If you leave, the pause takes effect when FOCOUS or Screen Time next runs.")
+    }
+  }
+
+  private var appLimitsSection: some View {
+    Section {
+      Button {
+        pickingApps = true
+      } label: {
+        Label("Choose apps", systemImage: "plus")
+      }
+      if rules.isEmpty {
+        Text("Choose the apps you want to limit.")
+          .foregroundStyle(.secondary)
+      }
+      if !notificationsAllowed && rules.contains(where: { $0.effectiveMode == .reminder }) {
+        Button("Allow limit notifications") {
+          onNotifications { reload() }
+        }
+      }
+      ForEach(rules) { rule in
+        Button {
+          editingRule = rule
+        } label: {
+          VStack(alignment: .leading, spacing: 4) {
+            Label(rule.application)
+              .foregroundStyle(.primary)
+            Text(ruleDetail(rule))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+          Button("Remove limit", role: .destructive) {
+            run { try controller.remove(rule.id) }
+          }
+        }
+      }
+    } header: {
+      Text("Daily app limits")
+    } footer: {
+      if #available(iOS 17.4, *) {
+        Text("Daily limits reset at midnight. Reminder mode sends a notification when the limit is reached. Hard Mode shields the app.")
+      } else {
+        Text("Daily budgets reset at midnight. On this iOS version, counting begins when protection starts or a monitored limit changes.")
+      }
+    }
+  }
+
+  private var sharedBudgetsSection: some View {
+    Section("Shared budgets") {
+      ForEach(settings.budgets) { budget in
+        Button {
+          editingBudget = budget
+        } label: {
+          VStack(alignment: .leading) {
+            Text(budget.name)
+            Text("\(budget.minutes) min shared by \(budget.apps.count) apps")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .swipeActions(allowsFullSwipe: false) {
+          Button("Delete", role: .destructive) { run { try controller.removeBudget(budget.id) } }
+        }
+      }
+      Button { editingBudget = ScreenTimeBudget(name: "") } label: {
+        Label("Add shared budget", systemImage: "plus")
+      }
+      .disabled(rules.count < 2)
+    }
+  }
+
+  private var focusBlocksSection: some View {
+    Section {
+      ForEach(settings.blocks) { block in
+        Button {
+          editingBlock = block
+        } label: {
+          VStack(alignment: .leading) {
+            Text(block.name)
+            Text(blockDetail(block))
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .swipeActions(allowsFullSwipe: false) {
+          Button("Delete", role: .destructive) { run { try controller.removeBlock(block.id) } }
+        }
+      }
+      Button { editingBlock = ScreenTimeBlock(name: "") } label: {
+        Label("Add focus block", systemImage: "plus")
+      }
+      .disabled(rules.isEmpty)
+    } header: {
+      Text("Scheduled focus blocks")
+    } footer: {
+      Text("A focus block shields its chosen apps even when they still have time left in their daily budget.")
+    }
+  }
+
+  private var accessSection: some View {
+    Section {
+      Text(rules.isEmpty
+        ? "Allow FOCOUS to use Screen Time. Apple’s picker lets you choose which apps FOCOUS can limit."
+        : "Your limits are saved. Restore Screen Time access to manage them.")
+        .foregroundStyle(.secondary)
+      Button {
+        requestingAccess = true
+        Task {
+          defer { requestingAccess = false }
+          do {
+            snapshot = try await controller.authorize()
+            error = nil
+          } catch {
+            self.error = error.localizedDescription
+          }
+        }
+      } label: {
+        Label("Allow Screen Time access", systemImage: "hourglass")
+      }
+      .disabled(requestingAccess)
+    } header: {
+      Text("Screen Time access")
+    }
+  }
+
+  private func blockDetail(_ block: ScreenTimeBlock) -> String {
+    let window = timeLabel(block.start) + " – " + timeLabel(block.end)
+    return "\(window) · \(block.days.count) days"
   }
 
   private func ruleDetail(_ rule: ScreenTimeRule) -> String {
