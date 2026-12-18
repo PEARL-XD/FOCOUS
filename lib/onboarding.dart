@@ -28,6 +28,8 @@ class SetupGuide extends StatefulWidget {
     required this.openPermission,
     required this.refreshStatus,
     required this.onFinish,
+    this.openScreenTime,
+    this.openRecentUsage,
     this.onClose,
   });
 
@@ -39,6 +41,8 @@ class SetupGuide extends StatefulWidget {
   final Future<void> Function(String) openPermission;
   final Future<void> Function() refreshStatus;
   final Future<void> Function(Plan) onFinish;
+  final Future<void> Function()? openScreenTime;
+  final Future<void> Function()? openRecentUsage;
   final VoidCallback? onClose;
 
   @override
@@ -61,23 +65,32 @@ class _SetupGuideState extends State<SetupGuide> {
       !widget.plan.onboardingComplete;
   Future<RecentUsage>? _history;
   bool _finishing = false;
+  bool _openingScreenTime = false;
+
+  bool get _hasScreenTimeUsage =>
+      widget.openRecentUsage != null &&
+      widget.status.screenTime.authorized &&
+      widget.status.screenTime.limitCount > 0;
 
   List<_Stage> get _stages => [
     _Stage.reasons,
     _Stage.habits,
     _Stage.recap,
     _Stage.direction,
-    if (widget.android) _Stage.apps,
-    if (widget.android && _limits.isNotEmpty) ...[_Stage.access, _Stage.usage],
+    if (widget.android || widget.openScreenTime != null) _Stage.apps,
+    if (widget.android && _limits.isNotEmpty) _Stage.access,
+    if (widget.android
+        ? _limits.isNotEmpty
+        : _hasScreenTimeUsage || _stage == _Stage.usage)
+      _Stage.usage,
     _Stage.target,
     _Stage.guide,
   ];
 
-  bool get _ready =>
-      widget.status.usageAccess &&
-      (_mode == FocusMode.hard
-          ? widget.status.overlay
-          : widget.status.notifications);
+  Plan get _protectionPlan =>
+      widget.plan.withAppLimits(_limits.values.toList()).copyWith(mode: _mode);
+
+  bool get _ready => widget.status.hasProtectionAccess(_protectionPlan);
 
   @override
   void dispose() {
@@ -90,7 +103,9 @@ class _SetupGuideState extends State<SetupGuide> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _stage = stage;
-      if (stage == _Stage.usage && widget.status.usageAccess) {
+      if (stage == _Stage.usage &&
+          widget.android &&
+          widget.status.usageAccess) {
         _history = widget.loadUsage(_limits.keys.toList());
       }
     });
@@ -107,6 +122,16 @@ class _SetupGuideState extends State<SetupGuide> {
       _go(_stages[index - 1]);
     } else {
       widget.onClose?.call();
+    }
+  }
+
+  Future<void> _showScreenTime(Future<void> Function()? open) async {
+    if (open == null || _openingScreenTime) return;
+    setState(() => _openingScreenTime = true);
+    try {
+      await open();
+    } finally {
+      if (mounted) setState(() => _openingScreenTime = false);
     }
   }
 
@@ -164,6 +189,11 @@ class _SetupGuideState extends State<SetupGuide> {
           minutes: minutes,
           weekendMinutes: limit.weekendMinutes,
           mode: limit.mode,
+          nudgeText: limit.nudgeText,
+          nudgeMinutes: limit.nudgeMinutes,
+          earlyNudge: limit.earlyNudge,
+          firmNudge: limit.firmNudge,
+          openingPause: limit.openingPause,
         );
       }
     });
@@ -181,28 +211,25 @@ class _SetupGuideState extends State<SetupGuide> {
         !plan.steps.any((step) => step.title == text && !step.done);
     final updated = skip
         ? plan
-        : plan
-              .withAppLimits(_limits.values.toList())
-              .copyWith(
-                goal: goal.isEmpty ? plan.goal : goal,
-                steps: [
-                  ...plan.steps,
-                  if (addStep)
-                    Step(
-                      id: now.microsecondsSinceEpoch.toString(),
-                      title: text,
-                      day: dayKey(now),
-                    ),
-                ],
-                mode: _mode,
-                protect:
-                    widget.android &&
-                    _limits.isNotEmpty &&
-                    (plan.onboardingComplete
-                        ? plan.protect
-                        : _enableProtection && _ready),
-                pauseAtMillis: _limits.isEmpty ? null : plan.pauseAtMillis,
-              );
+        : _protectionPlan.copyWith(
+            goal: goal.isEmpty ? plan.goal : goal,
+            steps: [
+              ...plan.steps,
+              if (addStep)
+                Step(
+                  id: now.microsecondsSinceEpoch.toString(),
+                  title: text,
+                  day: dayKey(now),
+                ),
+            ],
+            protect:
+                widget.android &&
+                _limits.isNotEmpty &&
+                (plan.onboardingComplete
+                    ? plan.protect
+                    : _enableProtection && _ready),
+            pauseAtMillis: _limits.isEmpty ? null : plan.pauseAtMillis,
+          );
     try {
       final showTutorial =
           !skip &&
@@ -211,6 +238,9 @@ class _SetupGuideState extends State<SetupGuide> {
       await widget.onFinish(
         updated.copyWith(
           onboardingComplete: true,
+          motivationPrompt: skip
+              ? null
+              : _habits.firstOrNull?.guidance ?? _reasons.firstOrNull?.guidance,
           tutorial: showTutorial
               ? const TutorialProgress(TutorialStage.addStep)
               : updated.tutorial,
@@ -260,7 +290,9 @@ class _SetupGuideState extends State<SetupGuide> {
     _Stage.usage => (
       Icons.insights_outlined,
       'Where your time went',
-      'A starting point using recent Android records for the apps you chose.',
+      widget.android
+          ? 'A starting point using recent Android records for the apps you chose.'
+          : 'See the last seven complete days of Screen Time for the apps you chose.',
     ),
     _Stage.target => (
       Icons.flag_outlined,
@@ -276,7 +308,11 @@ class _SetupGuideState extends State<SetupGuide> {
 
   String get _buttonText => switch (_stage) {
     _Stage.recap => 'Choose a direction',
-    _Stage.apps when _limits.isEmpty => 'Continue without app limits',
+    _Stage.apps
+        when !widget.android && widget.status.screenTime.limitCount == 0 =>
+      'Continue without app limits',
+    _Stage.apps when widget.android && _limits.isEmpty =>
+      'Continue without app limits',
     _Stage.guide
         when (widget.android || widget.status.screenTime.available) &&
             !widget.plan.onboardingComplete =>
@@ -295,9 +331,9 @@ class _SetupGuideState extends State<SetupGuide> {
       _Stage.habits => _survey(habitOptions, _habits),
       _Stage.recap => _recap(),
       _Stage.direction => _directions(),
-      _Stage.apps => _apps(),
+      _Stage.apps => widget.android ? _apps() : _iosProtection(),
       _Stage.access => _permissions(),
-      _Stage.usage => _usage(),
+      _Stage.usage => widget.android ? _usage() : _iosUsage(),
       _Stage.target => _target(),
       _Stage.guide => _guide(),
     };
@@ -397,6 +433,31 @@ class _SetupGuideState extends State<SetupGuide> {
     );
   }
 
+  List<Widget> _iosProtection() => [
+    const Text(
+      'Give FOCOUS Screen Time access to choose apps, see their usage report, and start protection during setup.',
+      style: TextStyle(color: muted),
+    ),
+    const SizedBox(height: 12),
+    if (widget.status.screenTime.limitCount > 0)
+      Text(
+        widget.status.screenTime.running
+            ? 'Protection is on.'
+            : 'Limits saved. Turn on protection in App limits when you’re ready.',
+      ),
+    FilledButton.icon(
+      onPressed: _openingScreenTime
+          ? null
+          : () => _showScreenTime(widget.openScreenTime),
+      icon: const Icon(Icons.shield_outlined),
+      label: Text(
+        widget.status.screenTime.authorized
+            ? 'Open App limits'
+            : 'Set up Screen Time',
+      ),
+    ),
+  ];
+
   List<Widget> _survey(List<_Signal> options, Set<_Signal> choices) => [
     for (final option in options)
       _OptionTile(
@@ -474,7 +535,7 @@ class _SetupGuideState extends State<SetupGuide> {
             contentPadding: EdgeInsets.zero,
             leading: const IconTile(Icons.timer_outlined),
             title: Text(limit.name),
-            subtitle: Text('${limit.minutes} minutes per day'),
+            subtitle: Text('${minuteLabel(limit.minutes)} per day'),
             trailing: const Icon(Icons.edit_outlined, size: 18),
             onTap: () => _editLimit(limit),
           ),
@@ -506,7 +567,7 @@ class _SetupGuideState extends State<SetupGuide> {
       granted: widget.status.usageAccess,
       onOpen: () => widget.openPermission('usage'),
     ),
-    if (_mode == FocusMode.hard)
+    if (_protectionPlan.usesHardMode)
       _AccessCard(
         icon: Icons.layers_outlined,
         title: 'Display over apps',
@@ -514,15 +575,17 @@ class _SetupGuideState extends State<SetupGuide> {
             'Lets FOCOUS place its block screen over a selected app when your time is up.',
         granted: widget.status.overlay,
         onOpen: () => widget.openPermission('overlay'),
-      )
-    else
+      ),
+    if (_protectionPlan.usesReminders)
       _AccessCard(
         icon: Icons.notifications_outlined,
-        title: 'Notifications',
+        title: widget.status.notifications
+            ? 'Focus reminders'
+            : 'Notifications',
         description:
-            'Lets FOCOUS deliver app-limit nudges and the weekly check-in if you turn it on.',
-        granted: widget.status.notifications,
-        onOpen: () => widget.openPermission('notifications'),
+            'Allow the Focus reminders notification category for app-limit nudges.',
+        granted: widget.status.focusReminders,
+        onOpen: () => widget.openPermission('focusReminders'),
       ),
     if (!_ready) ...[
       const Text(
@@ -573,6 +636,21 @@ class _SetupGuideState extends State<SetupGuide> {
           }
           return _UsageSummary(usage: usage, apps: _limits.values.toList());
         },
+      ),
+  ];
+
+  List<Widget> _iosUsage() => [
+    if (_hasScreenTimeUsage)
+      FilledButton.icon(
+        onPressed: _openingScreenTime
+            ? null
+            : () => _showScreenTime(widget.openRecentUsage),
+        icon: const Icon(Icons.insights_outlined),
+        label: const Text('View recent usage'),
+      )
+    else
+      const Surface(
+        child: Text('Choose apps in Screen Time to see their usage here.'),
       ),
   ];
 

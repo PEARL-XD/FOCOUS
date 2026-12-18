@@ -16,11 +16,11 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.lang.ref.WeakReference
 
 internal object StepPopup {
     private val handler = Handler(Looper.getMainLooper())
-    private var window: WindowManager? = null
-    private var view: LinearLayout? = null
+    private var view: WeakReference<LinearLayout>? = null
     private var current: Prompt? = null
 
     private data class Prompt(
@@ -28,7 +28,7 @@ internal object StepPopup {
         val title: String,
         val heading: String,
         val message: String?,
-        val primary: Pair<String, String>,
+        val primary: Pair<String, String>?,
         val secondary: Pair<String, String?>,
         val ringing: Boolean = false,
         val recovery: Boolean = false,
@@ -54,6 +54,17 @@ internal object StepPopup {
             recovery = true,
         ),
     )
+
+    fun showUsage(context: Context, app: AppRule, minute: Int, usage: String, step: FocusStep?) {
+        val message = app.timeCheckMessage(step, usage)
+        show(context, Prompt(
+            step?.id ?: "usage", "$minute minutes in ${app.name}", "FOCOUS · TIME CHECK",
+            message,
+            step?.let { (if (it.started) "Try 5 more minutes" else "Start 5 minutes") to "focusStep" },
+            "Close" to null,
+            recovery = true,
+        ))
+    }
 
     private fun show(context: Context, prompt: Prompt) {
         val app = context.applicationContext
@@ -93,23 +104,32 @@ internal object StepPopup {
         label(prompt.heading, 12f, lime, true)
         label(prompt.title, 21f, Color.WHITE, true)
         prompt.message?.let { label(it, 15f, muted, false) }
+        // The scheduled prompt has three actions. Keep the full-step action
+        // on its own row so larger text still fits on a small phone.
         val actions = LinearLayout(app)
         fun button(text: String, primary: Boolean, run: () -> Unit) {
-            actions.addView(Button(app).apply {
+            val fullWidth = primary && !prompt.recovery
+            val row = if (fullWidth) card else actions
+            row.addView(Button(app).apply {
                 this.text = text
                 isAllCaps = false
+                minHeight = dp(48)
+                setPadding(dp(6), dp(8), dp(6), dp(8))
                 setTextColor(if (primary) dark else Color.WHITE)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(10).toFloat()
                     setColor(if (primary) lime else Color.rgb(34, 41, 35))
                 }
                 setOnClickListener { run() }
-            }, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                marginEnd = dp(6)
+            }, LinearLayout.LayoutParams(if (fullWidth) -1 else 0, -2, if (fullWidth) 0f else 1f).apply {
+                if (!fullWidth && row.childCount == 0) marginEnd = dp(6)
                 topMargin = dp(8)
             })
         }
-        button(prompt.primary.first, true) { open(app, prompt.id, prompt.primary.second) }
+        prompt.primary?.let { button(it.first, true) { open(app, prompt.id, it.second) } }
+        if (!prompt.recovery) {
+            button("Start 5 min", false) { open(app, prompt.id, "quickStep") }
+        }
         button(prompt.secondary.first, false) {
             val action = prompt.secondary.second
             if (action == null) hide(prompt.id) else open(app, prompt.id, action)
@@ -129,10 +149,10 @@ internal object StepPopup {
         val manager = app.getSystemService(WindowManager::class.java)
         runCatching {
             manager.addView(card, parameters)
-            window = manager
-            view = card
+            val attached = WeakReference(card)
+            view = attached
             current = prompt
-            if (!prompt.ringing) handler.postDelayed({ if (view === card) hide(prompt.id) }, 45_000L)
+            if (!prompt.ringing) handler.postDelayed({ if (view === attached) hide(prompt.id) }, 45_000L)
         }
     }
 
@@ -148,10 +168,9 @@ internal object StepPopup {
 
     fun hide(id: String?) {
         if (id != current?.id) return
-        val old = view
-        if (old != null) runCatching { window?.removeView(old) }
+        val old = view?.get()
+        if (old != null) runCatching { old.context.getSystemService(WindowManager::class.java).removeView(old) }
         view = null
-        window = null
         current = null
     }
 }

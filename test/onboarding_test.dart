@@ -65,6 +65,11 @@ void main() {
       final plan = Plan.decode(saved);
       expect(plan.onboardingComplete, isTrue);
       expect(plan.goal, 'Publish my first video');
+      expect(plan.motivationPrompt, contains('opening your notes'));
+      expect(
+        saved,
+        isNot(contains('I plan the work, then put off the first move.')),
+      );
       expect(plan.steps.single.title, 'Write the opening lines');
       expect(find.text('Next step'), findsOneWidget);
 

@@ -2,6 +2,9 @@ import Darwin
 import DeviceActivity
 import Foundation
 import ManagedSettings
+import FamilyControls
+import ActivityKit
+import WidgetKit
 
 enum ScreenTimeMode: String, Codable, Hashable {
   case hard, reminder
@@ -14,8 +17,30 @@ struct ScreenTimeRule: Codable, Equatable, Identifiable {
   var minutes = 30
   var weekendMinutes: Int?
   var mode: ScreenTimeMode?
+  var nudgeText: String?
+  var nudgeMinutes: Int?
+  var earlyNudge: Bool?
+  var firmNudge: Bool?
+  var openingPause: Bool?
+  var usageTimerName: String?
 
-  var effectiveMode: ScreenTimeMode { mode ?? .hard }
+  var personalPrompt: String? {
+    let message = nudgeText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return message.isEmpty ? (firmNudge == true ? "Put it down. Start what you planned." : nil)
+      : String(message.prefix(100))
+  }
+
+  func effectiveMode(_ defaultMode: ScreenTimeMode) -> ScreenTimeMode { mode ?? defaultMode }
+
+  func checkpoints(for limit: Int, defaultMode: ScreenTimeMode) -> [Int] {
+    var minutes = limit > 1 && earlyNudge != false ? [1] : []
+    let interval = nudgeMinutes ?? 10
+    if [5, 10, 15, 20, 30].contains(interval) {
+      let end = effectiveMode(defaultMode) == .reminder ? max(limit, 8 * 60) : limit
+      minutes += stride(from: interval, through: end, by: interval).filter { $0 != limit }
+    }
+    return minutes
+  }
 }
 
 struct ScreenTimeBudget: Codable, Equatable, Identifiable {
@@ -36,6 +61,12 @@ struct ScreenTimeBlock: Codable, Equatable, Identifiable {
 
   var duration: Int { (end - start + 1440) % 1440 }
 
+  static func monitorWindow(start: Int, end: Int) -> (start: Int, warning: Int?) {
+    let minutes = (end - start + 1440) % 1440
+    guard (1..<15).contains(minutes) else { return (start, nil) }
+    return ((end - 16 + 1440) % 1440, minutes)
+  }
+
   func isActive(_ now: Date, calendar: Calendar = .current) -> Bool {
     let parts = calendar.dateComponents([.weekday, .hour, .minute], from: now)
     guard let day = parts.weekday, let hour = parts.hour, let minute = parts.minute else {
@@ -52,6 +83,55 @@ struct ScreenTimeOptions: Codable, Equatable {
   var budgets: [ScreenTimeBudget] = []
   var blocks: [ScreenTimeBlock] = []
   var pauseDelay = 0
+  var defaultMode: ScreenTimeMode?
+}
+
+struct ScreenTimeQuickFocus: Codable, Equatable {
+  var id = UUID()
+  let start: Date
+  let until: Date
+  var apps: Set<UUID>
+}
+
+struct EarnedBreak: Codable, Equatable {
+  let id: UUID
+  let ruleID: UUID
+  let day: String
+  let until: Date
+}
+
+@available(iOS 16.0, *)
+struct ProtectedUsageVisit: Codable, Equatable {
+  var id = UUID()
+  let ruleID: UUID
+  let start: Date
+  let end: Date
+  let minutesBeforeVisit: Int?
+  var manual: Bool?
+  var minutes = 0
+
+  var activity: DeviceActivityName { DeviceActivityName("focous.visit.\(id)") }
+}
+
+@available(iOS 16.0, *)
+struct ScreenTimeOpeningPass: Codable, Equatable {
+  var id = UUID()
+  let ruleID: UUID
+  let until: Date
+
+  var activity: DeviceActivityName { DeviceActivityName("focous.opening.\(id)") }
+}
+
+enum ScreenTimeShield {
+  case task(RecoveryPlan.Step)
+  case focusBlock(String)
+  case dailyLimit
+  case openingPause
+}
+
+private struct UsageProgress: Codable, Equatable {
+  let minutes: Int
+  let notifiedAt: Date
 }
 
 @available(iOS 16.0, *)
@@ -63,52 +143,206 @@ struct ScreenTimeState: Codable, Equatable {
   // Optional so upgrades can read the original screen-time.json without a migration write.
   private var options: ScreenTimeOptions?
   var pauseAt: Date?
+  var quickFocus: ScreenTimeQuickFocus?
+  var taskLockApps: Set<UUID>?
+  var earnedBreak: EarnedBreak?
+  var openingPass: ScreenTimeOpeningPass?
+  var usageVisit: ProtectedUsageVisit?
+  private var progress: [UUID: UsageProgress]?
+  private var visitUsage: [UUID: Int]?
   private var day = ""
 
   var settings: ScreenTimeOptions {
     get { options ?? ScreenTimeOptions() }
     set { options = newValue }
   }
+  var defaultMode: ScreenTimeMode { settings.defaultMode ?? .hard }
+
+  mutating func finishEarnedBreak(for activity: DeviceActivityName) {
+    guard let reward = earnedBreak, activity.rawValue == "focous.earned.\(reward.id)" else { return }
+    // Keep today's redemption even after the end callback has restored the shield.
+    earnedBreak = EarnedBreak(id: reward.id, ruleID: reward.ruleID, day: reward.day,
+                              until: Date(timeIntervalSince1970: 0))
+  }
 
   mutating func advance(to now: Date) {
     if let pauseAt, pauseAt <= now {
       enabled = false
       self.pauseAt = nil
+      quickFocus = nil
+    }
+    if quickFocus.map({ $0.until <= now }) == true { quickFocus = nil }
+    if !enabled || openingPass.map({ $0.until <= now }) == true { openingPass = nil }
+    if let visit = usageVisit,
+       !enabled || visit.end <= now || !rules.contains(where: { $0.id == visit.ruleID && (visit.manual == true || $0.usageTimerName != nil) }) {
+      usageVisit = nil
     }
     let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
     let today = "\(parts.year ?? 0)-\(parts.month ?? 0)-\(parts.day ?? 0)"
     guard day != today else { return }
     day = today
     reached.removeAll()
+    progress = nil
+    visitUsage = nil
+    usageVisit = nil
+    if earnedBreak?.day != RecoveryPlan.dayKey(now) { earnedBreak = nil }
+    openingPass = nil
   }
 
   func eventName(for id: UUID) -> DeviceActivityEvent.Name {
     DeviceActivityEvent.Name("\(revision.uuidString).\(id.uuidString)")
   }
 
-  func shieldedApps(at now: Date) -> Set<ApplicationToken> {
-    guard enabled, pauseAt.map({ $0 > now }) ?? true else { return [] }
-    let budgets = settings.budgets.filter { reached.contains($0.id) }
-    let blocked = settings.blocks.filter { $0.isActive(now) }.reduce(into: Set<UUID>()) {
-      $0.formUnion($1.apps)
-    }
-    return Set(rules.filter { rule in
-      blocked.contains(rule.id) || (rule.effectiveMode == .hard &&
-        (reached.contains(rule.id) || budgets.contains { $0.apps.contains(rule.id) }))
-    }.map(\.application))
+  func limitEvent(for id: UUID, minutes: Int) -> DeviceActivityEvent.Name {
+    DeviceActivityEvent.Name("\(eventName(for: id).rawValue).limit.\(minutes)")
   }
 
-  mutating func record(_ event: DeviceActivityEvent.Name) -> ScreenTimeNudge? {
-    guard enabled else { return nil }
-    if let rule = rules.first(where: { eventName(for: $0.id) == event }) {
-      guard reached.insert(rule.id).inserted else { return nil }
-      return ScreenTimeNudge(title: rule.effectiveMode == .hard ? "App paused" : "Daily limit reached",
-                             hard: rule.effectiveMode == .hard)
+  func progressEvent(for id: UUID, minutes: Int) -> DeviceActivityEvent.Name {
+    DeviceActivityEvent.Name("\(eventName(for: id).rawValue).\(minutes)")
+  }
+
+  func blockName(for id: UUID, at now: Date) -> String? {
+    if let quickFocus, quickFocus.until > now, quickFocus.apps.contains(id) { return "Focus block" }
+    return settings.blocks.first { $0.apps.contains(id) && $0.isActive(now) }?.name
+  }
+
+  func limitReached(for id: UUID) -> Bool {
+    reached.contains(id) || settings.budgets.contains { $0.apps.contains(id) && reached.contains($0.id) }
+  }
+
+  func knownUsage(for rule: ScreenTimeRule, at now: Date) -> Int? {
+    let weekday = Calendar.current.component(.weekday, from: now)
+    let cap = weekday == 1 || weekday == 7 ? rule.weekendMinutes ?? rule.minutes : rule.minutes
+    let limitReading = reached.contains(rule.id) ? cap : nil
+    return [limitReading, progress?[rule.id]?.minutes, visitUsage?[rule.id]].compactMap { $0 }.max()
+  }
+
+  @available(iOS 16.2, *)
+  func usageReading(for rule: ScreenTimeRule, at now: Date) -> ProtectedUsageActivity.ContentState {
+    let weekday = Calendar.current.component(.weekday, from: now)
+    let weekend = weekday == 1 || weekday == 7
+    let cap = weekend ? rule.weekendMinutes ?? rule.minutes : rule.minutes
+    let used = knownUsage(for: rule, at: now)
+    var left = max(0, cap - (used ?? 0))
+    for budget in settings.budgets where budget.apps.contains(rule.id) {
+      if reached.contains(budget.id) { left = 0; break }
+      let sharedCap = weekend ? budget.weekendMinutes ?? budget.minutes : budget.minutes
+      let sharedUsed = rules.filter { budget.apps.contains($0.id) }
+        .compactMap { knownUsage(for: $0, at: now) }.reduce(0, +)
+      left = min(left, max(0, sharedCap - sharedUsed))
     }
-    if let budget = settings.budgets.first(where: { eventName(for: $0.id) == event }) {
+    return ProtectedUsageActivity.ContentState(minimumUsed: used, maximumLeft: left,
+      trackedMinutes: usageVisit?.ruleID == rule.id ? usageVisit?.minutes : nil)
+  }
+
+  @available(iOS 17.4, *)
+  mutating func recordVisit(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName,
+                            at now: Date = Date()) -> ScreenTimeNudge? {
+    guard enabled, var visit = usageVisit, visit.activity == activity, visit.end > now,
+          let minutes = Int(event.rawValue), minutes > visit.minutes,
+          let rule = rules.first(where: { $0.id == visit.ruleID }) else { return nil }
+    let previousMinutes = visit.minutes
+    visit.minutes = minutes
+    usageVisit = visit
+    var recorded = visitUsage ?? [:]
+    recorded[rule.id] = max(recorded[rule.id] ?? 0, (visit.minutesBeforeVisit ?? 0) + minutes)
+    visitUsage = recorded
+    let interval = rule.nudgeMinutes ?? 10
+    // Delayed callbacks can arrive out of order. Announce only the latest
+    // crossed interval, even if its exact threshold arrived late.
+    guard interval > 0, minutes / interval > previousMinutes / interval,
+          blockName(for: rule.id, at: now) == nil else { return nil }
+    let reading = usageReading(for: rule, at: now)
+    if rule.effectiveMode(defaultMode) == .hard && limitReached(for: rule.id) { return nil }
+    let weekday = Calendar.current.component(.weekday, from: now)
+    let cap = weekday == 1 || weekday == 7 ? rule.weekendMinutes ?? rule.minutes : rule.minutes
+    // Let the daily limit notification take priority at the same milestone.
+    if (visit.minutesBeforeVisit ?? 0) + minutes == cap { return nil }
+    return ScreenTimeNudge(title: visit.manual == true ? "\(minutes) min tracked" : "\(minutes) min this visit", hard: false,
+                           usage: reading.summary, prompt: rule.personalPrompt)
+  }
+
+  func taskStep(for id: UUID, plan: RecoveryPlan?) -> RecoveryPlan.Step? {
+    guard taskLockApps?.contains(id) == true else { return nil }
+    return plan?.lockedStep
+  }
+
+  func nextStep(for plan: RecoveryPlan?, at now: Date) -> RecoveryPlan.Step? {
+    if enabled, pauseAt.map({ $0 > now }) ?? true, taskLockApps?.isEmpty == false,
+       let locked = plan?.lockedStep {
+      return locked
+    }
+    return plan?.next(at: now)
+  }
+
+  func canRedeem(for id: UUID, plan: RecoveryPlan?, at now: Date) -> Bool {
+    enabled && (pauseAt.map { $0 > now } ?? true) && limitReached(for: id) &&
+      rules.contains { $0.id == id && $0.effectiveMode(defaultMode) == .hard } &&
+      blockName(for: id, at: now) == nil &&
+      taskStep(for: id, plan: plan) == nil &&
+      earnedBreak?.day != RecoveryPlan.dayKey(now) && plan?.completedWork(at: now) == true
+  }
+
+  func shieldedApps(at now: Date) -> Set<ApplicationToken> {
+    guard enabled, pauseAt.map({ $0 > now }) ?? true else { return [] }
+    let plan = earnedBreak != nil || taskLockApps?.isEmpty == false ? ScreenTimeStorage.plan() : nil
+    return Set(rules.filter { shield(for: $0, plan: plan, at: now) != nil }.map(\.application))
+  }
+
+  func shield(for rule: ScreenTimeRule, plan: RecoveryPlan?, at now: Date) -> ScreenTimeShield? {
+    guard enabled, pauseAt.map({ $0 > now }) ?? true else { return nil }
+    if let task = taskStep(for: rule.id, plan: plan) { return .task(task) }
+    if let block = blockName(for: rule.id, at: now) { return .focusBlock(block) }
+    if limitReached(for: rule.id), rule.effectiveMode(defaultMode) == .hard {
+      if let reward = earnedBreak, reward.ruleID == rule.id, reward.until > now,
+         plan?.completedWork(at: now) == true { return nil }
+      return .dailyLimit
+    }
+    guard rule.openingPause == true else { return nil }
+    if let pass = openingPass, pass.ruleID == rule.id, pass.until > now { return nil }
+    return .openingPause
+  }
+
+  mutating func record(_ event: DeviceActivityEvent.Name, at now: Date = Date()) -> ScreenTimeNudge? {
+    guard enabled else { return nil }
+    let weekday = Calendar.current.component(.weekday, from: now)
+    let weekend = weekday == 1 || weekday == 7
+    let parts = event.rawValue.split(separator: ".")
+    if parts.count == 3, parts[0] == Substring(revision.uuidString),
+       let id = UUID(uuidString: String(parts[1])), let minutes = Int(parts[2]),
+       let rule = rules.first(where: { $0.id == id }),
+       (!limitReached(for: id) || rule.effectiveMode(defaultMode) == .reminder),
+       blockName(for: id, at: now) == nil,
+       minutes > (progress?[id]?.minutes ?? 0) {
+      let cap = weekend ? rule.weekendMinutes ?? rule.minutes : rule.minutes
+      guard rule.checkpoints(for: cap, defaultMode: defaultMode).contains(minutes) else { return nil }
+      var recorded = progress ?? [:]
+      let previousNotice = recorded[id]?.notifiedAt ?? .distantPast
+      // Newly registered events can catch up on earlier activity in one burst.
+      let notify = now.timeIntervalSince(previousNotice) >= 60
+      recorded[id] = UsageProgress(minutes: minutes, notifiedAt: notify ? now : previousNotice)
+      progress = recorded
+      guard notify, minutes == 1 || usageVisit?.ruleID != id else { return nil }
+      return ScreenTimeNudge(title: minutes == 1 ? "Check your focus" : "\(minutes) minutes used",
+                             hard: false, usage: "\(minutes) min used · \(max(0, cap - minutes)) min left",
+                             prompt: rule.personalPrompt)
+    }
+    for rule in rules {
+      let cap = weekend ? rule.weekendMinutes ?? rule.minutes : rule.minutes
+      // Also accept events from the former per-day schedules until Runner replaces them.
+      guard limitEvent(for: rule.id, minutes: cap) == event || eventName(for: rule.id) == event else { continue }
+      guard reached.insert(rule.id).inserted else { return nil }
+      let hard = rule.effectiveMode(defaultMode) == .hard
+      return ScreenTimeNudge(title: hard ? "App paused" : "Daily limit reached", hard: hard,
+                             usage: "\(cap) min used · 0 min left", prompt: rule.personalPrompt, hitBudget: true)
+    }
+    for budget in settings.budgets {
+      let cap = weekend ? budget.weekendMinutes ?? budget.minutes : budget.minutes
+      guard limitEvent(for: budget.id, minutes: cap) == event || eventName(for: budget.id) == event else { continue }
       guard reached.insert(budget.id).inserted else { return nil }
-      let hard = rules.contains { budget.apps.contains($0.id) && $0.effectiveMode == .hard }
-      return ScreenTimeNudge(title: "\(budget.name) budget reached", hard: hard)
+      let hard = rules.contains { budget.apps.contains($0.id) && $0.effectiveMode(defaultMode) == .hard }
+      return ScreenTimeNudge(title: "\(budget.name) budget reached", hard: hard,
+                             usage: "\(cap) min shared · 0 min left", hitBudget: true)
     }
     return nil
   }
@@ -117,81 +351,197 @@ struct ScreenTimeState: Codable, Equatable {
 struct ScreenTimeNudge {
   let title: String
   let hard: Bool
-}
-
-struct RecoveryPlan: Decodable {
-  struct Step: Decodable {
-    let id: String
-    let title: String
-    let day: String
-    var done: Bool?
-    var started: Bool?
-    var startedAtMillis: Int64?
-    var startMinute: Int?
-  }
-
-  struct Session: Decodable { let stepId: String }
-  var steps: [Step]?
-  var session: Session?
-  var recoveryStepId: String?
-
-  func next(at now: Date) -> Step? {
-    let calendar = Calendar(identifier: .gregorian)
-    let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
-    let today = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-    let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-    let unfinished = (steps ?? []).filter { $0.done != true }
-    let due = unfinished.filter {
-      $0.day < today || ($0.day == today && ($0.startMinute ?? 0) <= minute)
-    }
-    if let recovery = due.first(where: { $0.id == recoveryStepId }) { return recovery }
-    let started = unfinished.filter { $0.started == true }
-    if let active = started.first(where: { $0.id == session?.stepId }) { return active }
-    if let latest = started.max(by: { ($0.startedAtMillis ?? -1) < ($1.startedAtMillis ?? -1) }) {
-      return latest
-    }
-    return due.min { a, b in
-      a.day == b.day ? (a.startMinute ?? -1) < (b.startMinute ?? -1) : a.day < b.day
-    }
-  }
+  let usage: String
+  var prompt: String? = nil
+  var hitBudget = false
 }
 
 @available(iOS 16.0, *)
 enum ScreenTimeStorage {
-  static let dailyActivity = DeviceActivityName("focous.daily")
-  static func owns(_ activity: DeviceActivityName) -> Bool {
-    activity == dailyActivity || activity.rawValue.hasPrefix("focous.daily.") ||
-      activity.rawValue.hasPrefix("focous.block.")
+  private struct PendingShieldAction: Codable {
+    let tappedAt: Date
+    let command: String?
   }
-  private static let group = "group.com.focous.focous"
+  private static let pendingActionFile = "opening-action.json"
+
+  static let dailyActivity = DeviceActivityName("focous.daily")
+  static func isDailyActivity(_ activity: DeviceActivityName) -> Bool {
+    activity == dailyActivity || activity.rawValue.hasPrefix("focous.daily.")
+  }
+  static func owns(_ activity: DeviceActivityName) -> Bool {
+    isDailyActivity(activity) || activity.rawValue.hasPrefix("focous.block.") || isPauseTimer(activity) || isUsageVisit(activity)
+  }
+  static func isUsageVisit(_ activity: DeviceActivityName) -> Bool {
+    activity.rawValue.hasPrefix("focous.visit.")
+  }
+  private static let pauseActivityPrefix = "focous.pause."
+  static func pauseActivity(endingAt deadline: Date) -> DeviceActivityName {
+    let milliseconds = Int64(deadline.timeIntervalSince1970 * 1_000)
+    return DeviceActivityName("\(pauseActivityPrefix)\(milliseconds)")
+  }
+  static func isPauseTimer(_ activity: DeviceActivityName) -> Bool {
+    activity.rawValue.hasPrefix(pauseActivityPrefix)
+  }
+  static func isEarnedTimer(_ activity: DeviceActivityName) -> Bool {
+    activity.rawValue.hasPrefix("focous.earned.")
+  }
+  static func isQuickFocusTimer(_ activity: DeviceActivityName) -> Bool {
+    activity.rawValue.hasPrefix("focous.block.quick.")
+  }
+  static func isOpeningTimer(_ activity: DeviceActivityName) -> Bool {
+    activity.rawValue.hasPrefix("focous.opening.")
+  }
   private static let shieldStore = ManagedSettingsStore(named: .init("focous.hard-mode"))
+  private static let webStore = ManagedSettingsStore(named: .init("focous.websites"))
+
+  @MainActor
+  static func updateWebsites() {
+    guard AuthorizationCenter.shared.authorizationStatus == .approved else { return }
+    let plan = plan()
+    let domains = Set((plan?.blockedWebsites ?? []).prefix(50).map { WebDomain(domain: $0) })
+    let filter: WebContentSettings.FilterPolicy? =
+      plan?.websiteProtection == true && !domains.isEmpty ? .specific(domains) : nil
+    if webStore.webContent.blockedByFilter != filter { webStore.webContent.blockedByFilter = filter }
+  }
 
   static func read() throws -> ScreenTimeState {
     try withStore { _, state in state }
   }
 
-  static func savePlan(_ plan: String) throws {
-    try Data(plan.utf8).write(to: try folder().appendingPathComponent("focus-plan.json"),
-                             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+  @available(iOS 16.2, *)
+  static func syncUsageActivity() async {
+    guard var state = try? read() else { return }
+    let now = Date()
+    state.advance(to: now)
+    for activity in Activity<ProtectedUsageActivity>.activities {
+      if let visit = state.usageVisit, visit.id == activity.attributes.visitID,
+         let rule = state.rules.first(where: { $0.id == visit.ruleID }) {
+        let reading = state.usageReading(for: rule, at: now)
+        if activity.content.state != reading {
+          await activity.update(ActivityContent(state: reading, staleDate: visit.end))
+        }
+      } else {
+        await activity.end(nil, dismissalPolicy: .immediate)
+      }
+    }
   }
 
   static func recoveryStep(at date: Date) -> RecoveryPlan.Step? {
-    guard let url = try? folder().appendingPathComponent("focus-plan.json"),
+    let current = plan()
+    return (try? read())?.nextStep(for: current, at: date) ?? current?.next(at: date)
+  }
+
+  static func recordPendingShieldAction(_ command: String?, tappedAt: Date) throws {
+    try withStore { file, _ in
+      let location = file.deletingLastPathComponent().appendingPathComponent(pendingActionFile)
+      let existing = try? JSONDecoder().decode(PendingShieldAction.self, from: Data(contentsOf: location))
+      guard existing.map({ $0.tappedAt > tappedAt }) != true else { return }
+      try JSONEncoder().encode(PendingShieldAction(tappedAt: tappedAt, command: command))
+        .write(to: location, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+  }
+
+  static func takePendingShieldAction() -> String? {
+    try? withStore { file, _ -> String? in
+      let location = file.deletingLastPathComponent().appendingPathComponent(pendingActionFile)
+      guard let data = try? Data(contentsOf: location),
+            let pending = try? JSONDecoder().decode(PendingShieldAction.self, from: data)
+      else { return nil }
+      guard (0..<120).contains(Date().timeIntervalSince(pending.tappedAt)) else {
+        try FileManager.default.removeItem(at: location)
+        return nil
+      }
+      guard let command = pending.command else { return nil }
+      // Keep the timestamp so a delayed callback from an older press cannot restore its action.
+      try JSONEncoder().encode(PendingShieldAction(tappedAt: pending.tappedAt, command: nil))
+        .write(to: location, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      return command
+    }
+  }
+
+  static func plan() -> RecoveryPlan? {
+    guard let url = try? folder().appendingPathComponent(RecoveryPlan.storageFile),
           let data = try? Data(contentsOf: url) else { return nil }
-    return (try? JSONDecoder().decode(RecoveryPlan.self, from: data))?.next(at: date)
+    return try? JSONDecoder().decode(RecoveryPlan.self, from: data)
+  }
+
+  static func redeem(for token: ApplicationToken) throws -> Bool {
+    let now = Date()
+    let state = try read()
+    guard let id = state.rules.first(where: { $0.application == token })?.id,
+          state.canRedeem(for: id, plan: plan(), at: now) else { return false }
+    let reward = EarnedBreak(id: UUID(), ruleID: id, day: RecoveryPlan.dayKey(now),
+                            until: now.addingTimeInterval(300))
+    let name = DeviceActivityName("focous.earned.\(reward.id)")
+    let center = DeviceActivityCenter()
+    let calendar = Calendar.current
+    let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+    // Screen Time requires a 15-minute interval, so register an interval already in progress.
+    let schedule = DeviceActivitySchedule(
+      intervalStart: calendar.dateComponents(fields, from: now.addingTimeInterval(-610)),
+      intervalEnd: calendar.dateComponents(fields, from: Date(
+        timeIntervalSince1970: ceil(reward.until.timeIntervalSince1970))),
+      repeats: false
+    )
+    try center.startMonitoring(name, during: schedule)
+    var saved = false
+    defer { if !saved { center.stopMonitoring([name]) } }
+    let updated = try update { current in
+      if current.canRedeem(for: id, plan: plan(), at: Date()) { current.earnedBreak = reward }
+    }
+    saved = updated.earnedBreak?.id == reward.id
+    return saved
+  }
+
+  static func allowOpening(for token: ApplicationToken) throws -> Bool {
+    let now = Date()
+    var original = try read()
+    original.advance(to: now)
+    guard let rule = original.rules.first(where: { $0.application == token }),
+          case .openingPause? = original.shield(for: rule, plan: plan(), at: now) else { return false }
+
+    let until = now.addingTimeInterval(120)
+    let pass = ScreenTimeOpeningPass(ruleID: rule.id, until: until)
+    let center = DeviceActivityCenter()
+    let calendar = Calendar.current
+    let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+    // Screen Time requires an interval of at least fifteen minutes. End one already underway after two minutes.
+    let schedule = DeviceActivitySchedule(
+      intervalStart: calendar.dateComponents(fields, from: until.addingTimeInterval(-960)),
+      intervalEnd: calendar.dateComponents(fields, from: Date(
+        timeIntervalSince1970: ceil(until.timeIntervalSince1970))),
+      repeats: false
+    )
+    try center.startMonitoring(pass.activity, during: schedule)
+    var previous: DeviceActivityName?
+    var saved = false
+    defer { if !saved { center.stopMonitoring([pass.activity]) } }
+    let updated = try update { state in
+      let now = Date()
+      guard now < until, let current = state.rules.first(where: { $0.id == rule.id }),
+            case .openingPause? = state.shield(for: current, plan: plan(), at: now) else { return }
+      previous = state.openingPass?.activity
+      state.openingPass = pass
+    }
+    saved = updated.openingPass?.id == pass.id
+    if saved, let previous { center.stopMonitoring([previous]) }
+    return saved
   }
 
   // Runner and the monitor extension share one transaction lock. The DeviceActivity
   // registration itself stays outside this lock because it can kick off callbacks.
-  static func update(_ mutate: (inout ScreenTimeState) -> Void = { _ in }) throws -> ScreenTimeState {
-    try withStore { file, previous in
+  static func update(_ mutate: (inout ScreenTimeState) throws -> Void = { _ in }) throws -> ScreenTimeState {
+    var refreshWidget = false
+    let updated = try withStore { file, previous in
       let now = Date()
       var state = previous
       state.advance(to: now)
-      mutate(&state)
+      try mutate(&state)
       if state != previous {
         try JSONEncoder().encode(state)
           .write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        refreshWidget = state.enabled != previous.enabled || state.pauseAt != previous.pauseAt ||
+          state.taskLockApps != previous.taskLockApps
       }
       let tokens = state.shieldedApps(at: now)
       let shield: Set<ApplicationToken>? = tokens.isEmpty ? nil : tokens
@@ -200,6 +550,8 @@ enum ScreenTimeStorage {
       }
       return state
     }
+    if refreshWidget { WidgetCenter.shared.reloadTimelines(ofKind: RecoveryPlan.widgetKind) }
+    return updated
   }
 
   private static func withStore<T>(_ work: (URL, ScreenTimeState) throws -> T) throws -> T {
@@ -222,7 +574,7 @@ enum ScreenTimeStorage {
   }
 
   private static func folder() throws -> URL {
-    guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+    guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: RecoveryPlan.group) else {
       throw StorageError.missingContainer
     }
     return url

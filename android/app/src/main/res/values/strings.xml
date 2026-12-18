@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="website_blocked">Website blocked</string>
+    <string name="website_go_home">Go home</string>
+    <string name="widget_brand">FOCOUS</string>
+    <string name="widget_empty">Plan your next step</string>
+    <string name="widget_start_label">Start 5 min</string>
+    <string name="widget_done_label">Mark done</string>
+</resources>

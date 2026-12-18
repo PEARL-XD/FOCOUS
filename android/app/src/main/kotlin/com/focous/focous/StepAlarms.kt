@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 
 internal data class StepEvent(val id: String, val title: String, val at: Long, val hard: Boolean)
@@ -23,16 +24,25 @@ internal enum class StepPhase(val minutes: Int) {
 class StepAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.data?.pathSegments?.getOrNull(0) ?: return
+        if (intent.data?.authority == "alarm-dismissed") {
+            // On newer Android versions an ongoing notification can be swiped away.
+            StepRingService.instance?.dismissIfCurrent(id, intent.getLongExtra("at", -1L))
+            return
+        }
         val phase = StepPhase.entries.firstOrNull { it.name == intent.data?.lastPathSegment } ?: return
         val event = StepAlarms.event(context, id) ?: return
         if (intent.getLongExtra("at", -1L) != event.at) return
         StepAlarms.deliver(context, event, phase)
+        if (phase == StepPhase.FINAL) DevicePlan(context).maintainSchedule {
+            StepAlarms.replenish(context, event)
+        }
     }
 }
 
 internal object StepAlarms {
-    private const val pingChannel = "step_reminder_v1"
-    private const val ringChannel = "step_alarm_v1"
+    private const val queueSize = 90
+    const val pingChannel = "step_reminder_v1"
+    const val ringChannel = "step_alarm_v1"
     private const val prefix = "focous:step:"
 
     internal fun event(context: Context, id: String): StepEvent? =
@@ -44,21 +54,43 @@ internal object StepAlarms {
     fun update(context: Context, before: JSONObject, after: JSONObject) {
         val old = scheduled(before)
         val current = scheduled(after)
+        val now = System.currentTimeMillis()
+        val oldQueue = upcoming(old, now)
+        val queue = upcoming(current, now)
         for ((id, event) in old) {
-            if (event != current[id]) cancel(context, id)
+            // Only queued or elapsed reminders can have alarms or delivered notices.
+            if ((id in oldQueue || event.at <= now + 10 * 60_000L) &&
+                (event != current[id] || (id in oldQueue && id !in queue))) cancel(context, id)
         }
-        for ((id, event) in current) {
-            if (event != old[id]) schedule(context, event)
+        for ((id, event) in queue) {
+            if (event != oldQueue[id]) schedule(context, event)
         }
     }
 
     fun restore(context: Context, plan: JSONObject) {
-        for (event in scheduled(plan).values) schedule(context, event)
+        for (event in upcoming(scheduled(plan), System.currentTimeMillis()).values) {
+            schedule(context, event)
+        }
     }
+
+    fun replenish(context: Context, delivered: StepEvent) {
+        val events = scheduled(DevicePlan(context).data())
+        val previous = upcoming(events, delivered.at + StepPhase.FINAL.minutes * 60_000L - 1L)
+        val current = upcoming(events, System.currentTimeMillis())
+        for ((id, event) in current) {
+            if (event != previous[id]) schedule(context, event)
+        }
+    }
+
+    private fun upcoming(events: Map<String, StepEvent>, now: Long): Map<String, StepEvent> =
+        events.values.asSequence()
+            .filter { it.at + StepPhase.FINAL.minutes * 60_000L > now }
+            .sortedWith(compareBy<StepEvent> { it.at }.thenBy { it.id })
+            .take(queueSize).associateBy { it.id }
 
     private fun scheduled(plan: JSONObject): Map<String, StepEvent> {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { isLenient = false }
-        return DevicePlan.entries(plan.optJSONArray("steps")).mapNotNull { step ->
+        val result = DevicePlan.activeSteps(plan).mapNotNull { step ->
             val reminder = step.optString("reminder")
             val minute = step.optInt("startMinute", -1)
             val id = step.optString("id")
@@ -69,7 +101,51 @@ internal object StepAlarms {
             val at = runCatching { format.parse(step.optString("day") + " " + clock)?.time }.getOrNull()
                 ?: return@mapNotNull null
             StepEvent(id, step.optString("title"), at, reminder == "hard")
-        }.associateBy { it.id }
+        }.associateByTo(mutableMapOf()) { it.id }
+        appendRepeats(plan, result, format)
+        return result
+    }
+
+    // Past the Flutter calendar window, project only the next queue's worth
+    // of alarms. Their IDs match the steps Flutter creates on the next open.
+    private fun appendRepeats(plan: JSONObject, result: MutableMap<String, StepEvent>, format: SimpleDateFormat) {
+        val rules = DevicePlan.entries(plan.optJSONArray("series")).filter { it.has("alertWeekdays") }
+        if (rules.isEmpty()) return
+        val key = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val queue = upcoming(result, System.currentTimeMillis())
+        val filledThrough = if (queue.size == queueSize) key.format(java.util.Date(queue.values.last().at)) else null
+        val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        for (series in rules) {
+            val through = series.optString("through")
+            if (filledThrough != null && through >= filledThrough) continue
+            val days = series.optJSONArray("alertWeekdays") ?: continue
+            val weekdays = (0 until days.length()).map(days::optInt).filter { it in 1..7 }.toSet()
+            if (weekdays.isEmpty()) continue
+            val step = series.optJSONObject("template") ?: continue
+            val minute = step.optInt("startMinute", -1)
+            if (minute !in 0..1439) continue
+            val until = if (series.isNull("until")) null else series.optString("until")
+            val skipped = series.optJSONArray("skipped")
+            val skip = if (skipped == null) emptySet() else (0 until skipped.length()).map(skipped::optString).toSet()
+            val cursor = Calendar.getInstance()
+            cursor.time = runCatching { key.parse(through) }.getOrNull() ?: continue
+            cursor.add(Calendar.DAY_OF_YEAR, 1)
+            if (cursor.before(yesterday)) cursor.timeInMillis = yesterday.timeInMillis
+            val clock = String.format(Locale.US, "%02d:%02d", minute / 60, minute % 60)
+            val prefix = step.optString("id") + "-"
+            var added = 0
+            while (added < queueSize + 2) {
+                val weekday = (cursor.get(Calendar.DAY_OF_WEEK) + 5) % 7 + 1
+                val date = key.format(cursor.time)
+                cursor.add(Calendar.DAY_OF_YEAR, 1)
+                if (until != null && date > until) break
+                if (weekday !in weekdays || date in skip) continue
+                val at = runCatching { format.parse("$date $clock")?.time }.getOrNull() ?: continue
+                val id = prefix + date
+                result[id] = StepEvent(id, step.optString("title"), at, step.optString("reminder") == "hard")
+                added++
+            }
+        }
     }
 
     private fun schedule(context: Context, event: StepEvent) {
@@ -121,29 +197,37 @@ internal object StepAlarms {
     }
 
     fun deliver(context: Context, event: StepEvent, phase: StepPhase) {
+        channels(context)
         if (phase != StepPhase.FINAL) {
             notify(context, event, phase)
             return
         }
-        if (event.hard && DevicePlan(context).notificationsEnabled()) {
-            val intent = Intent(context, StepRingService::class.java).putExtra("stepId", event.id)
+        if (event.hard && controlsEnabled(context)) {
+            val intent = Intent(context, StepRingService::class.java)
+                .putExtra("stepId", event.id).putExtra("at", event.at)
             val ringing = runCatching {
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
                 else context.startService(intent)
             }.isSuccess
             if (ringing) return
         }
-        notify(context, event, phase)
+        fallback(context, event)
+    }
+
+    fun controlsEnabled(context: Context): Boolean = Notes.channelEnabled(context, ringChannel)
+
+    fun fallback(context: Context, event: StepEvent) {
+        notify(context, event, StepPhase.FINAL)
         StepPopup.show(context, event, ringing = false)
     }
 
     private fun notify(context: Context, event: StepEvent, phase: StepPhase) {
-        if (!DevicePlan(context).notificationsEnabled()) return
+        if (!Notes.channelEnabled(context, pingChannel)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.notify(prefix + event.id, phase.ordinal, notification(context, event, phase))
     }
 
-    fun notification(context: Context, event: StepEvent, phase: StepPhase, ringing: Boolean = false): Notification {
+    fun channels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -156,6 +240,10 @@ internal object StepAlarms {
                 }
             )
         }
+    }
+
+    fun notification(context: Context, event: StepEvent, phase: StepPhase, ringing: Boolean = false): Notification {
+        channels(context)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(context, if (ringing) ringChannel else pingChannel)
         } else {
@@ -186,10 +274,18 @@ internal object StepAlarms {
             .setAutoCancel(!ringing)
             .setOnlyAlertOnce(ringing)
             .addAction(Notification.Action.Builder(null, "Start step", activity(context, event.id, "startStep")).build())
-        if (phase == StepPhase.FINAL) {
-            val label = if (event.hard) "Dismiss" else "Later"
-            builder.addAction(Notification.Action.Builder(null, label, activity(context, event.id, open)).build())
+            .addAction(Notification.Action.Builder(null, "Start 5 min", activity(context, event.id, "quickStep")).build())
+        if (ringing) {
+            val removed = Intent(context, StepAlarmReceiver::class.java).apply {
+                data = Uri.Builder().scheme("focous").authority("alarm-dismissed")
+                    .appendPath(event.id).appendPath(event.at.toString()).build()
+                putExtra("at", event.at)
+            }
+            builder.setDeleteIntent(PendingIntent.getBroadcast(context, 0, removed, PendingIntent.FLAG_IMMUTABLE))
         }
+        val dismiss = phase == StepPhase.FINAL && event.hard
+        builder.addAction(Notification.Action.Builder(null, if (dismiss) "Dismiss" else "Later",
+            activity(context, event.id, if (dismiss) "hardQuote" else "promptStep")).build())
         return builder.build()
     }
 
@@ -198,17 +294,17 @@ internal object StepAlarms {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     fun stepIntent(context: Context, id: String, action: String) =
-        Intent(context, MainActivity::class.java).apply {
+        Intent(context, InternalActionActivity::class.java).apply {
             data = Uri.Builder().scheme("focous").authority("step-action").appendPath(id).appendPath(action).build()
             putExtra(DevicePlan.actionExtra, "$action:$id")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
     fun acceptAction(context: Context, action: String?) {
         val id = action?.substringAfter(':', "") ?: return
         if (id.isBlank()) return
         when (action.substringBefore(':')) {
-            "startStep", "hardQuote", "promptStep" -> clear(context, id)
+            "startStep", "quickStep", "hardQuote", "promptStep" -> clear(context, id)
             "focusStep" -> {
                 StepPopup.hideRecovery(id)
                 Notes.clearFocusNudge(context)

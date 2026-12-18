@@ -8,6 +8,73 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('iPhone onboarding can start protection before saving the plan', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(440, 940));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const channel = MethodChannel('com.focous/device');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var configured = false;
+    var openedUsage = false;
+    Plan? saved;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'status':
+          return {
+            'screenTime': {
+              'available': true,
+              'authorized': configured,
+              'running': configured,
+              'limitCount': configured ? 1 : 0,
+            },
+          };
+        case 'screenTime':
+          configured = true;
+          return true;
+        case 'recentScreenTimeUsage':
+          openedUsage = true;
+          return null;
+        case 'save':
+          saved = Plan.decode(call.arguments as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    Future<void> tapText(String text) async {
+      final button = find.text(text);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(theme: buildTheme(), home: const FocousHome(android: false)),
+    );
+    await tester.pumpAndSettle();
+    await tapText('My screen time crowds out things I care about.');
+    await tapText('Continue');
+    await tapText('I plan the work, then put off the first move.');
+    await tapText('Continue');
+    await tapText('Choose a direction');
+    await tapText('Work and build something');
+    await tapText('Continue');
+    expect(find.text('What pulls you away?'), findsOneWidget);
+    await tapText('Set up Screen Time');
+    expect(find.text('Protection is on.'), findsOneWidget);
+    expect(saved, isNull);
+    await tapText('Continue');
+    expect(find.text('Where your time went'), findsOneWidget);
+    expect(openedUsage, isFalse);
+    await tapText('View recent usage');
+    expect(openedUsage, isTrue);
+    expect(saved, isNull);
+    await tapText('Continue');
+    expect(find.text('Choose your first move.'), findsOneWidget);
+  });
+
   testWidgets('iPhone Focus opens Screen Time and refreshes when it closes', (
     tester,
   ) async {

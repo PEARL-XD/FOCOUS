@@ -5,19 +5,20 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import java.util.Calendar
 
-internal data class UsageSample(val foreground: String?, val visit: Long, val milliseconds: Map<String, Long>)
+internal data class UsageSample(
+    val foreground: String?,
+    val visit: Long,
+    val milliseconds: Map<String, Long>,
+    val visitMilliseconds: Long = 0L,
+)
 
 internal class UsageTimeline(context: Context) {
+    private val appContext = context.applicationContext
     private val manager = context.getSystemService(UsageStatsManager::class.java)
     private var tracked = emptySet<String>()
     private var dayStart = 0L
     private var cursor = 0L
-    private var foreground: String? = null
-    private var lastResumed: String? = null
-    private var visit = 0L
-    private var activity: String? = null
-    private var since = 0L
-    private val totals = mutableMapOf<String, Long>()
+    private val ledger = UsageLedger { app, start, end -> ShieldTime.uncovered(appContext, app, start, end) }
 
     fun sample(selected: Set<String>, now: Long = System.currentTimeMillis()): UsageSample {
         val today = midnight(now)
@@ -28,7 +29,7 @@ internal class UsageTimeline(context: Context) {
         }
 
         if (now > cursor) {
-            val events = readEvents(cursor, now) ?: return UsageSample(null, visit, emptyMap())
+            val events = readEvents(cursor, now) ?: return UsageSample(null, 0L, emptyMap())
             val event = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
@@ -37,7 +38,7 @@ internal class UsageTimeline(context: Context) {
             cursor = now
         }
 
-        return UsageSample(foreground, visit, usageAt(now))
+        return ledger.sample(now)
     }
 
     // Used on a separate timeline so a history read cannot change the live daily counters.
@@ -78,7 +79,7 @@ internal class UsageTimeline(context: Context) {
         if (days == 0) return emptyMap()
         return mapOf(
             "days" to days,
-            "seconds" to usageAt(end.timeInMillis).mapValues { it.value / 1000L }
+            "seconds" to ledger.sample(end.timeInMillis).milliseconds.mapValues { it.value / 1000L }
         )
     }
 
@@ -100,50 +101,19 @@ internal class UsageTimeline(context: Context) {
         tracked = selected.toSet()
         dayStart = windowStart
         cursor = firstRead
-        since = firstRead
-        foreground = null
-        lastResumed = null
-        activity = null
-        totals.clear()
+        ledger.reset(tracked, windowStart)
     }
 
     private fun consume(event: UsageEvents.Event) {
         when (event.eventType) {
-            UsageEvents.Event.ACTIVITY_RESUMED -> {
-                if (event.packageName != lastResumed) {
-                    lastResumed = event.packageName
-                    visit++
-                }
-                switchTo(event.packageName, event.className, event.timeStamp)
-            }
-            UsageEvents.Event.ACTIVITY_PAUSED -> {
-                if (event.packageName == foreground && (event.className == activity || activity == null)) {
-                    switchTo(null, null, event.timeStamp)
-                }
-            }
+            UsageEvents.Event.ACTIVITY_RESUMED ->
+                ledger.resume(event.packageName, event.className, event.timeStamp)
+            UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED ->
+                ledger.pause(event.packageName, event.className, event.timeStamp)
             UsageEvents.Event.SCREEN_NON_INTERACTIVE,
             UsageEvents.Event.KEYGUARD_SHOWN,
             UsageEvents.Event.DEVICE_SHUTDOWN,
-            UsageEvents.Event.DEVICE_STARTUP -> {
-                lastResumed = null
-                switchTo(null, null, event.timeStamp)
-            }
+            UsageEvents.Event.DEVICE_STARTUP -> ledger.screenOff(event.timeStamp)
         }
     }
-
-    private fun usageAt(at: Long): Map<String, Long> = tracked.associateWith { packageName ->
-        (totals[packageName] ?: 0L) + if (foreground == packageName) elapsed(at) else 0L
-    }
-
-    private fun switchTo(next: String?, nextActivity: String?, at: Long) {
-        val active = foreground
-        if (active != null && active in tracked) {
-            totals[active] = (totals[active] ?: 0L) + elapsed(at)
-        }
-        foreground = next
-        activity = nextActivity
-        since = at
-    }
-
-    private fun elapsed(until: Long): Long = (until - maxOf(since, dayStart)).coerceAtLeast(0)
 }

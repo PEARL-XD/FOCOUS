@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 part 'protection_plan.dart';
+part 'goal_plan.dart';
+part 'step_series.dart';
 
 enum FocusMode {
   reminder('Reminder'),
@@ -15,7 +17,9 @@ enum FocusMode {
 enum WallpaperTheme {
   lime('Lime'),
   ember('Ember'),
-  ice('Ice');
+  ice('Ice'),
+  violet('Violet'),
+  slate('Slate');
 
   const WallpaperTheme(this.label);
 
@@ -43,6 +47,8 @@ enum StepReminder {
   final String label;
 }
 
+String minuteLabel(int count) => count == 1 ? '1 minute' : '$count minutes';
+
 class Step {
   const Step({
     required this.id,
@@ -51,6 +57,12 @@ class Step {
     this.done = false,
     this.started = false,
     this.startedAtMillis,
+    this.completedAtMillis,
+    this.completedDay,
+    this.timesMoved = 0,
+    this.moveDays = const [],
+    this.habitId,
+    this.habitDay,
     this.startMinute,
     this.durationMinutes = 30,
     this.reminder = StepReminder.off,
@@ -59,6 +71,28 @@ class Step {
   final String id, title, day;
   final bool done, started;
   final int? startedAtMillis, startMinute;
+  final int? completedAtMillis;
+  final String? completedDay;
+  final int timesMoved;
+  final List<String> moveDays;
+
+  int reschedulesBetween(DateTime from, DateTime until) {
+    final first = dayKey(from);
+    final end = dayKey(until);
+    return moveDays
+        .where((date) => date.compareTo(first) >= 0 && date.compareTo(end) < 0)
+        .length;
+  }
+
+  Step reschedule(String destination, DateTime now) => destination == day
+      ? this
+      : copyWith(
+          day: destination,
+          started: false,
+          timesMoved: timesMoved + 1,
+          moveDays: [...moveDays, dayKey(now)],
+        );
+  final String? habitId, habitDay;
   final int durationMinutes;
   final StepReminder reminder;
 
@@ -80,6 +114,9 @@ class Step {
     bool? done,
     bool? started,
     int? startedAtMillis,
+    int? completedAtMillis,
+    int? timesMoved,
+    List<String>? moveDays,
   }) => Step(
     id: id,
     title: title,
@@ -89,6 +126,18 @@ class Step {
     startedAtMillis: started == false
         ? null
         : startedAtMillis ?? this.startedAtMillis,
+    completedAtMillis: done == false
+        ? null
+        : completedAtMillis ?? this.completedAtMillis,
+    completedDay: done == false
+        ? null
+        : completedAtMillis == null
+        ? completedDay
+        : dayKey(DateTime.fromMillisecondsSinceEpoch(completedAtMillis)),
+    timesMoved: timesMoved ?? this.timesMoved,
+    moveDays: moveDays ?? this.moveDays,
+    habitId: habitId,
+    habitDay: habitDay,
     startMinute: startMinute,
     durationMinutes: durationMinutes,
     reminder: reminder,
@@ -101,6 +150,12 @@ class Step {
     'done': done,
     'started': started,
     'startedAtMillis': startedAtMillis,
+    'completedAtMillis': completedAtMillis,
+    if (completedDay != null) 'completedDay': completedDay,
+    'timesMoved': timesMoved,
+    if (moveDays.isNotEmpty) 'moveDays': moveDays,
+    'habitId': habitId,
+    'habitDay': habitDay,
     'startMinute': startMinute,
     'durationMinutes': durationMinutes,
     'reminder': reminder.name,
@@ -115,6 +170,12 @@ class Step {
       done: json['done'] == true,
       started: json['started'] == true,
       startedAtMillis: json['startedAtMillis'] as int?,
+      completedAtMillis: json['completedAtMillis'] as int?,
+      completedDay: json['completedDay'] as String?,
+      timesMoved: json['timesMoved'] as int? ?? 0,
+      moveDays: (json['moveDays'] as List? ?? []).whereType<String>().toList(),
+      habitId: json['habitId'] as String?,
+      habitDay: json['habitDay'] as String?,
       startMinute: minute?.clamp(0, 1439),
       durationMinutes: (json['durationMinutes'] as int? ?? 30).clamp(1, 720),
       reminder: minute == null
@@ -128,17 +189,22 @@ class Step {
 }
 
 class StepSession {
-  const StepSession(this.stepId, this.endMillis);
+  const StepSession(this.stepId, this.endMillis, {this.startMillis});
 
   final String stepId;
   final int endMillis;
+  final int? startMillis;
 
   Duration remaining(DateTime now) {
     final millis = endMillis - now.millisecondsSinceEpoch;
     return Duration(milliseconds: millis < 0 ? 0 : millis);
   }
 
-  Map<String, Object> toJson() => {'stepId': stepId, 'endMillis': endMillis};
+  Map<String, Object?> toJson() => {
+    'stepId': stepId,
+    'endMillis': endMillis,
+    'startMillis': startMillis,
+  };
 }
 
 const _unchanged = Object();
@@ -184,6 +250,11 @@ class Limit {
     required this.minutes,
     this.weekendMinutes,
     this.mode,
+    this.nudgeText = '',
+    this.nudgeMinutes = 10,
+    this.earlyNudge = true,
+    this.firmNudge = false,
+    this.openingPause = false,
   });
 
   final String package;
@@ -191,6 +262,10 @@ class Limit {
   final int minutes;
   final int? weekendMinutes;
   final FocusMode? mode;
+  final String nudgeText;
+  final int nudgeMinutes;
+  final bool earlyNudge, firmNudge;
+  final bool openingPause;
 
   int minutesOn(DateTime date) =>
       _isWeekend(date) ? weekendMinutes ?? minutes : minutes;
@@ -201,6 +276,11 @@ class Limit {
     'minutes': minutes,
     'weekendMinutes': weekendMinutes,
     'mode': mode?.name,
+    'nudgeText': nudgeText,
+    'nudgeMinutes': nudgeMinutes,
+    'earlyNudge': earlyNudge,
+    'firmNudge': firmNudge,
+    'openingPause': openingPause,
   };
 
   factory Limit.fromJson(Map<String, dynamic> json) => Limit(
@@ -211,6 +291,11 @@ class Limit {
         ? null
         : _budgetMinutes(json['weekendMinutes']),
     mode: _appMode(json['mode']),
+    nudgeText: json['nudgeText'] as String? ?? '',
+    nudgeMinutes: (json['nudgeMinutes'] as int? ?? 10).clamp(0, 30),
+    earlyNudge: json['earlyNudge'] as bool? ?? true,
+    firmNudge: json['firmNudge'] == true,
+    openingPause: json['openingPause'] == true,
   );
 }
 
@@ -220,6 +305,12 @@ class Plan {
     this.tutorial,
     this.goal = '',
     this.reason = '',
+    this.motivationPrompt = '',
+    this.goalId = 'first',
+    this.savedGoals = const [],
+    this.series = const [],
+    this.templates = const [],
+    this.focusHistory = const [],
     this.steps = const [],
     this.session,
     this.recoveryStepId,
@@ -228,21 +319,38 @@ class Plan {
     this.protect = false,
     this.sharedBudgets = const [],
     this.focusBlocks = const [],
+    this.quickFocus,
+    this.taskLock,
+    this.blockedWebsites = const [],
+    this.websiteProtection = false,
+    this.extraBrowsers = false,
+    this.quietFocus = false,
+    this.autoCarryForward = false,
     this.pauseDelaySeconds = 0,
     this.pauseAtMillis,
     this.checkIn = false,
     this.checkInDay = DateTime.sunday,
     this.checkInHour = 19,
     this.checkInMinute = 0,
+    this.secondCheckIn,
     this.wallpaperFrequency = 0,
     this.wallpaperTarget = 'lock',
     this.wallpaperTheme = WallpaperTheme.lime,
+    this.wallpaperQuotes = const [],
+    this.firstQuoteMinute = 480,
+    this.secondQuoteMinute = 1200,
   });
 
   final bool onboardingComplete;
   final TutorialProgress? tutorial;
   final String goal;
   final String reason;
+  final String motivationPrompt;
+  final String goalId;
+  final List<GoalPlan> savedGoals;
+  final List<StepSeries> series;
+  final List<WeekTemplate> templates;
+  final List<FocusRecord> focusHistory;
   final List<Step> steps;
   final StepSession? session;
   final String? recoveryStepId;
@@ -251,21 +359,34 @@ class Plan {
   final bool protect;
   final List<SharedBudget> sharedBudgets;
   final List<FocusBlock> focusBlocks;
+  final QuickFocus? quickFocus;
+  final TaskLock? taskLock;
+  final List<String> blockedWebsites;
+  final bool websiteProtection, extraBrowsers, quietFocus, autoCarryForward;
   final int pauseDelaySeconds;
   final int? pauseAtMillis;
   final bool checkIn;
   final int checkInDay;
   final int checkInHour;
   final int checkInMinute;
+  final CheckInSlot? secondCheckIn;
   final int wallpaperFrequency;
   final String wallpaperTarget;
   final WallpaperTheme wallpaperTheme;
+  final List<String> wallpaperQuotes;
+  final int firstQuoteMinute, secondQuoteMinute;
 
   Plan copyWith({
     bool? onboardingComplete,
     Object? tutorial = _unchanged,
     String? goal,
     String? reason,
+    String? motivationPrompt,
+    String? goalId,
+    List<GoalPlan>? savedGoals,
+    List<StepSeries>? series,
+    List<WeekTemplate>? templates,
+    List<FocusRecord>? focusHistory,
     List<Step>? steps,
     Object? session = _unchanged,
     Object? recoveryStepId = _unchanged,
@@ -274,15 +395,26 @@ class Plan {
     bool? protect,
     List<SharedBudget>? sharedBudgets,
     List<FocusBlock>? focusBlocks,
+    Object? quickFocus = _unchanged,
+    Object? taskLock = _unchanged,
+    List<String>? blockedWebsites,
+    bool? websiteProtection,
+    bool? extraBrowsers,
+    bool? quietFocus,
+    bool? autoCarryForward,
     int? pauseDelaySeconds,
     Object? pauseAtMillis = _unchanged,
     bool? checkIn,
     int? checkInDay,
     int? checkInHour,
     int? checkInMinute,
+    Object? secondCheckIn = _unchanged,
     int? wallpaperFrequency,
     String? wallpaperTarget,
     WallpaperTheme? wallpaperTheme,
+    List<String>? wallpaperQuotes,
+    int? firstQuoteMinute,
+    int? secondQuoteMinute,
   }) => Plan(
     onboardingComplete: onboardingComplete ?? this.onboardingComplete,
     tutorial: identical(tutorial, _unchanged)
@@ -290,6 +422,12 @@ class Plan {
         : tutorial as TutorialProgress?,
     goal: goal ?? this.goal,
     reason: reason ?? this.reason,
+    motivationPrompt: motivationPrompt ?? this.motivationPrompt,
+    goalId: goalId ?? this.goalId,
+    savedGoals: savedGoals ?? this.savedGoals,
+    series: series ?? this.series,
+    templates: templates ?? this.templates,
+    focusHistory: focusHistory ?? this.focusHistory,
     steps: steps ?? this.steps,
     session: identical(session, _unchanged)
         ? this.session
@@ -302,6 +440,17 @@ class Plan {
     protect: protect ?? this.protect,
     sharedBudgets: sharedBudgets ?? this.sharedBudgets,
     focusBlocks: focusBlocks ?? this.focusBlocks,
+    quickFocus: identical(quickFocus, _unchanged)
+        ? this.quickFocus
+        : quickFocus as QuickFocus?,
+    taskLock: identical(taskLock, _unchanged)
+        ? this.taskLock
+        : taskLock as TaskLock?,
+    blockedWebsites: blockedWebsites ?? this.blockedWebsites,
+    websiteProtection: websiteProtection ?? this.websiteProtection,
+    extraBrowsers: extraBrowsers ?? this.extraBrowsers,
+    quietFocus: quietFocus ?? this.quietFocus,
+    autoCarryForward: autoCarryForward ?? this.autoCarryForward,
     pauseDelaySeconds: pauseDelaySeconds ?? this.pauseDelaySeconds,
     pauseAtMillis: identical(pauseAtMillis, _unchanged)
         ? this.pauseAtMillis
@@ -310,9 +459,15 @@ class Plan {
     checkInDay: checkInDay ?? this.checkInDay,
     checkInHour: checkInHour ?? this.checkInHour,
     checkInMinute: checkInMinute ?? this.checkInMinute,
+    secondCheckIn: identical(secondCheckIn, _unchanged)
+        ? this.secondCheckIn
+        : secondCheckIn as CheckInSlot?,
     wallpaperFrequency: wallpaperFrequency ?? this.wallpaperFrequency,
     wallpaperTarget: wallpaperTarget ?? this.wallpaperTarget,
     wallpaperTheme: wallpaperTheme ?? this.wallpaperTheme,
+    wallpaperQuotes: wallpaperQuotes ?? this.wallpaperQuotes,
+    firstQuoteMinute: firstQuoteMinute ?? this.firstQuoteMinute,
+    secondQuoteMinute: secondQuoteMinute ?? this.secondQuoteMinute,
   );
 
   bool protectingAt(DateTime now) =>
@@ -320,14 +475,33 @@ class Plan {
       (pauseAtMillis == null || now.millisecondsSinceEpoch < pauseAtMillis!);
 
   bool get usesHardMode =>
-      limits.any((limit) => (limit.mode ?? mode) == FocusMode.hard) ||
-      focusBlocks.any((block) => block.apps.isNotEmpty);
+      limits.any(
+        (limit) => limit.openingPause || (limit.mode ?? mode) == FocusMode.hard,
+      ) ||
+      focusBlocks.any((block) => block.apps.isNotEmpty) ||
+      (quickFocus?.isActive(DateTime.now()) ?? false) ||
+      (taskLock?.apps.isNotEmpty == true && lockedStep != null);
 
   bool get usesReminders =>
       limits.any((limit) => (limit.mode ?? mode) == FocusMode.reminder);
 
+  Iterable<Step> get activeSteps sync* {
+    yield* steps;
+    for (final goal in savedGoals) {
+      if (!goal.archived) yield* goal.steps;
+    }
+  }
+
+  Step? get lockedStep => activeSteps
+      .where((step) => step.id == taskLock?.stepId && !step.done)
+      .firstOrNull;
+
   Plan withAppLimits(List<Limit> updated) {
     final apps = updated.map((limit) => limit.package).toSet();
+    final quickFocus = this.quickFocus;
+    final selected = quickFocus?.apps.intersection(apps);
+    final task = taskLock;
+    final taskApps = task?.apps.intersection(apps) ?? const <String>{};
     return copyWith(
       limits: updated,
       protect: protect && apps.isNotEmpty,
@@ -340,26 +514,38 @@ class Plan {
         for (final block in focusBlocks)
           block.withApps(block.apps.intersection(apps)),
       ],
+      quickFocus: quickFocus == null || selected == null || selected.isEmpty
+          ? null
+          : QuickFocus(until: quickFocus.until, apps: selected),
+      taskLock: task == null || (task.apps.isNotEmpty && taskApps.isEmpty)
+          ? null
+          : TaskLock(task.stepId, apps: taskApps),
     );
   }
 
   Step? nextStep(DateTime now, {bool dueOnly = false}) {
-    final candidates =
-        steps
-            .where(
-              (step) =>
-                  !step.done &&
-                  (dueOnly
-                      ? step.isDue(now)
-                      : step.day.compareTo(dayKey(now)) <= 0),
-            )
-            .toList()
-          ..sort((a, b) => a.compareSchedule(b));
-    return candidates.firstOrNull;
+    Step? earliest(Iterable<Step> items) {
+      Step? result;
+      for (final item in items) {
+        if (item.done ||
+            (dueOnly
+                ? !item.isDue(now)
+                : item.day.compareTo(dayKey(now)) > 0)) {
+          continue;
+        }
+        if (result == null || item.compareSchedule(result) < 0) result = item;
+      }
+      return result;
+    }
+
+    return earliest(steps) ?? earliest(activeSteps);
   }
 
-  Step? focusStep(DateTime now) {
-    final recovery = steps
+  Step? focusStep(DateTime now) =>
+      _focusIn(steps, now) ?? _focusIn(activeSteps, now);
+
+  Step? _focusIn(Iterable<Step> candidates, DateTime now) {
+    final recovery = candidates
         .where(
           (step) => step.id == recoveryStepId && !step.done && step.isDue(now),
         )
@@ -368,7 +554,7 @@ class Plan {
     Step? nextDue;
     Step? latestStarted;
     var latestStart = -1;
-    for (final step in steps) {
+    for (final step in candidates) {
       if (step.done) continue;
       if (step.isDue(now) &&
           (nextDue == null || step.compareSchedule(nextDue) < 0)) {
@@ -385,11 +571,11 @@ class Plan {
     return latestStarted ?? nextDue;
   }
 
-  List<Step> stepsForWeek(DateTime date) {
+  List<Step> stepsForWeek(DateTime date, {bool allGoals = false}) {
     final monday = mondayOf(date);
     final first = dayKey(monday);
     final end = dayKey(calendarDay(monday, 7));
-    return steps
+    return (allGoals ? activeSteps : steps)
         .where(
           (step) =>
               step.day.compareTo(first) >= 0 && step.day.compareTo(end) < 0,
@@ -403,7 +589,25 @@ class Plan {
     'tutorial': tutorial?.toJson(),
     'goal': goal,
     'reason': reason,
+    if (motivationPrompt.isNotEmpty) 'motivationPrompt': motivationPrompt,
+    'goalId': goalId,
+    'savedGoals': savedGoals.map((goal) => goal.toJson()).toList(),
+    'series': [
+      for (final item in series)
+        item.toJson(
+          active:
+              item.goalId == goalId ||
+              savedGoals.any((g) => g.id == item.goalId && !g.archived),
+        ),
+    ],
+    'templates': templates.map((template) => template.toJson()).toList(),
+    'focusHistory': focusHistory.map((record) => record.toJson()).toList(),
     'steps': steps.map((step) => step.toJson()).toList(),
+    'otherGoalSteps': [
+      for (final goal in savedGoals)
+        if (!goal.archived)
+          for (final step in goal.steps) step.toJson(),
+    ],
     'session': session?.toJson(),
     'recoveryStepId': recoveryStepId,
     'limits': limits.map((limit) => limit.toJson()).toList(),
@@ -411,15 +615,26 @@ class Plan {
     'protect': protect,
     'sharedBudgets': sharedBudgets.map((group) => group.toJson()).toList(),
     'focusBlocks': focusBlocks.map((block) => block.toJson()).toList(),
+    'quickFocus': quickFocus?.toJson(),
+    'taskLock': taskLock?.toJson(),
+    'blockedWebsites': blockedWebsites,
+    'websiteProtection': websiteProtection,
+    'extraBrowsers': extraBrowsers,
+    'quietFocus': quietFocus,
+    'autoCarryForward': autoCarryForward,
     'pauseDelaySeconds': pauseDelaySeconds,
     'pauseAtMillis': pauseAtMillis,
     'checkIn': checkIn,
     'checkInDay': checkInDay,
     'checkInHour': checkInHour,
     'checkInMinute': checkInMinute,
+    'secondCheckIn': secondCheckIn?.toJson(),
     'wallpaperFrequency': wallpaperFrequency,
     'wallpaperTarget': wallpaperTarget,
     'wallpaperTheme': wallpaperTheme.name,
+    'wallpaperQuotes': wallpaperQuotes,
+    'firstQuoteMinute': firstQuoteMinute,
+    'secondQuoteMinute': secondQuoteMinute,
   });
 
   factory Plan.decode(String? text) {
@@ -427,11 +642,26 @@ class Plan {
     final json = jsonDecode(text) as Map<String, dynamic>;
     final session = json['session'] as Map<String, dynamic>?;
     final tutorial = json['tutorial'] as Map<String, dynamic>?;
-    return Plan(
+    final quickFocus = json['quickFocus'] as Map<String, dynamic>?;
+    final plan = Plan(
       onboardingComplete: json['onboardingComplete'] as bool? ?? true,
       tutorial: tutorial == null ? null : TutorialProgress.fromJson(tutorial),
       goal: json['goal'] as String? ?? '',
       reason: json['reason'] as String? ?? '',
+      motivationPrompt: json['motivationPrompt'] as String? ?? '',
+      goalId: json['goalId'] as String? ?? 'first',
+      series: (json['series'] as List? ?? [])
+          .map((row) => StepSeries.fromJson(row as Map<String, dynamic>))
+          .toList(),
+      savedGoals: (json['savedGoals'] as List? ?? [])
+          .map((row) => GoalPlan.fromJson(row as Map<String, dynamic>))
+          .toList(),
+      templates: (json['templates'] as List? ?? [])
+          .map((row) => WeekTemplate.fromJson(row as Map<String, dynamic>))
+          .toList(),
+      focusHistory: (json['focusHistory'] as List? ?? [])
+          .map((row) => FocusRecord.fromJson(row as Map<String, dynamic>))
+          .toList(),
       steps: (json['steps'] as List? ?? [])
           .map((item) => Step.fromJson(item as Map<String, dynamic>))
           .toList(),
@@ -444,6 +674,7 @@ class Plan {
           : StepSession(
               session['stepId'] as String,
               session['endMillis'] as int,
+              startMillis: session['startMillis'] as int?,
             ),
       mode: json['mode'] == 'hard' ? FocusMode.hard : FocusMode.reminder,
       protect: json['protect'] == true,
@@ -453,6 +684,21 @@ class Plan {
       focusBlocks: (json['focusBlocks'] as List? ?? [])
           .map((item) => FocusBlock.fromJson(item as Map<String, dynamic>))
           .toList(),
+      quickFocus: quickFocus == null ? null : QuickFocus.fromJson(quickFocus),
+      taskLock: json['taskLock'] is Map<String, dynamic>
+          ? TaskLock.fromJson(json['taskLock'] as Map<String, dynamic>)
+          : null,
+      blockedWebsites: (json['blockedWebsites'] as List? ?? [])
+          .whereType<String>()
+          .map(websiteDomain)
+          .whereType<String>()
+          .toSet()
+          .take(50)
+          .toList(),
+      websiteProtection: json['websiteProtection'] == true,
+      extraBrowsers: json['extraBrowsers'] == true,
+      quietFocus: json['quietFocus'] == true,
+      autoCarryForward: json['autoCarryForward'] == true,
       pauseDelaySeconds: switch (json['pauseDelaySeconds']) {
         final int seconds when const [15, 30, 60, 300].contains(seconds) =>
           seconds,
@@ -463,6 +709,9 @@ class Plan {
       checkInDay: (json['checkInDay'] as int? ?? DateTime.sunday).clamp(1, 7),
       checkInHour: (json['checkInHour'] as int? ?? 19).clamp(0, 23),
       checkInMinute: (json['checkInMinute'] as int? ?? 0).clamp(0, 59),
+      secondCheckIn: json['secondCheckIn'] is Map<String, dynamic>
+          ? CheckInSlot.fromJson(json['secondCheckIn'] as Map<String, dynamic>)
+          : null,
       wallpaperFrequency: (json['wallpaperFrequency'] as int? ?? 0).clamp(0, 2),
       wallpaperTarget: json['wallpaperTarget'] as String? ?? 'lock',
       wallpaperTheme:
@@ -470,7 +719,21 @@ class Plan {
               .where((theme) => theme.name == json['wallpaperTheme'])
               .firstOrNull ??
           WallpaperTheme.lime,
+      wallpaperQuotes: (json['wallpaperQuotes'] as List? ?? [])
+          .whereType<String>()
+          .where((quote) => quote.trim().isNotEmpty)
+          .take(8)
+          .toList(),
+      firstQuoteMinute: (json['firstQuoteMinute'] as int? ?? 480).clamp(
+        0,
+        1438,
+      ),
+      secondQuoteMinute: (json['secondQuoteMinute'] as int? ?? 1200).clamp(
+        (json['firstQuoteMinute'] as int? ?? 480).clamp(0, 1438) + 1,
+        1439,
+      ),
     );
+    return json.containsKey('series') ? plan : plan.linkLegacySeries();
   }
 }
 
@@ -482,11 +745,17 @@ class ScreenTimeStatus {
     this.hasHardRules = true,
     this.limitCount = 0,
     this.shieldedCount = 0,
+    this.taskAppCount = 0,
+    this.pauseAtMillis = 0,
+    this.taskChangeDelay = 0,
     this.error,
   });
 
   final bool available, authorized, running, hasHardRules;
   final int limitCount, shieldedCount;
+  final int taskAppCount;
+  final int pauseAtMillis;
+  final int taskChangeDelay;
   final String? error;
 
   factory ScreenTimeStatus.fromPlatform(Map<Object?, Object?> value) =>
@@ -497,8 +766,21 @@ class ScreenTimeStatus {
         hasHardRules: value['hasHardRules'] != false,
         limitCount: value['limitCount'] as int? ?? 0,
         shieldedCount: value['shieldedCount'] as int? ?? 0,
+        taskAppCount: value['taskAppCount'] as int? ?? 0,
+        pauseAtMillis: value['pauseAtMillis'] as int? ?? 0,
+        taskChangeDelay: value['taskChangeDelay'] as int? ?? 0,
         error: value['error'] as String?,
       );
+}
+
+enum AndroidProtection {
+  off('Protection is off'),
+  needsAccess('Protection needs access'),
+  partial('Partial protection'),
+  active('Protection is active');
+
+  const AndroidProtection(this.label);
+  final String label;
 }
 
 class DeviceStatus {
@@ -506,27 +788,95 @@ class DeviceStatus {
     this.usageAccess = false,
     this.overlay = false,
     this.notifications = false,
+    bool? focusReminders,
+    bool? timerAlerts,
+    this.partialProtection = false,
+    this.protectionSyncPending = false,
+    this.deviceSyncPending = false,
+    this.reminderSyncPending = false,
+    this.stepPings = true,
+    this.weeklyAlerts = true,
+    this.usageAlerts = true,
+    this.alarmControls = true,
     this.exactAlarms = false,
+    this.systemAlarmsAvailable = false,
+    this.systemAlarmsAuthorized = false,
     this.running = false,
+    this.websiteAccess = false,
+    this.quietAccess = false,
+    this.quietAvailable = false,
     this.usage = const {},
     this.screenTime = const ScreenTimeStatus(),
-  });
+  }) : focusReminders = focusReminders ?? notifications,
+       timerAlerts = timerAlerts ?? notifications;
 
   final bool usageAccess;
   final bool overlay;
   final bool notifications;
+  final bool focusReminders, partialProtection, timerAlerts;
+  final bool protectionSyncPending;
+  final bool deviceSyncPending,
+      reminderSyncPending,
+      stepPings,
+      alarmControls,
+      weeklyAlerts,
+      usageAlerts;
   final bool exactAlarms;
+  final bool systemAlarmsAvailable, systemAlarmsAuthorized;
   final bool running;
+  final bool websiteAccess, quietAccess, quietAvailable;
   final Map<String, int> usage;
   final ScreenTimeStatus screenTime;
+
+  bool taskLockActive(Plan plan, DateTime now, {required bool android}) {
+    if (plan.taskLock == null) return false;
+    if (android) {
+      return plan.protectingAt(now) && plan.taskLock!.apps.isNotEmpty;
+    }
+    return !protectionSyncPending &&
+        screenTime.running &&
+        screenTime.taskAppCount > 0 &&
+        (screenTime.pauseAtMillis == 0 ||
+            screenTime.pauseAtMillis > now.millisecondsSinceEpoch);
+  }
+
+  bool hasProtectionAccess(Plan plan) =>
+      usageAccess &&
+      (!plan.usesHardMode || overlay) &&
+      (!plan.usesReminders || focusReminders);
+
+  AndroidProtection protectionFor(Plan plan, DateTime now) {
+    if (plan.limits.isEmpty || !plan.protectingAt(now)) {
+      return AndroidProtection.off;
+    }
+    if (!usageAccess) return AndroidProtection.needsAccess;
+    if (partialProtection) return AndroidProtection.partial;
+    if (!hasProtectionAccess(plan)) return AndroidProtection.needsAccess;
+    return running ? AndroidProtection.active : AndroidProtection.off;
+  }
 
   factory DeviceStatus.fromPlatform(Map<Object?, Object?> value) =>
       DeviceStatus(
         usageAccess: value['usageAccess'] == true,
         overlay: value['overlay'] == true,
         notifications: value['notifications'] == true,
+        focusReminders: value['focusReminders'] as bool?,
+        timerAlerts: value['timerAlerts'] as bool?,
+        protectionSyncPending: value['protectionSyncPending'] == true,
+        deviceSyncPending: value['deviceSyncPending'] == true,
+        reminderSyncPending: value['reminderSyncPending'] == true,
+        stepPings: value['stepPings'] != false,
+        weeklyAlerts: value['weeklyAlerts'] != false,
+        usageAlerts: value['usageAlerts'] != false,
+        alarmControls: value['alarmControls'] != false,
+        partialProtection: value['partialProtection'] == true,
         exactAlarms: value['exactAlarms'] == true,
+        systemAlarmsAvailable: value['systemAlarmsAvailable'] == true,
+        systemAlarmsAuthorized: value['systemAlarmsAuthorized'] == true,
         running: value['running'] == true,
+        websiteAccess: value['websiteAccess'] == true,
+        quietAccess: value['quietAccess'] == true,
+        quietAvailable: value['quietAvailable'] == true,
         usage: Map<String, int>.from(value['usage'] as Map? ?? {}),
         screenTime: ScreenTimeStatus.fromPlatform(
           value['screenTime'] as Map<Object?, Object?>? ?? const {},
@@ -545,13 +895,43 @@ class RecentUsage {
       : 0;
 }
 
+class ProtectionDay {
+  const ProtectionDay({
+    required this.day,
+    required this.blocks,
+    required this.budgetObserved,
+    required this.hitBudget,
+    this.usageSeconds,
+  });
+
+  final String day;
+  final int blocks;
+  final bool budgetObserved, hitBudget;
+  final int? usageSeconds;
+
+  factory ProtectionDay.fromPlatform(Map<Object?, Object?> value) =>
+      ProtectionDay(
+        day: value['day'] as String,
+        blocks: value['blocks'] as int? ?? 0,
+        budgetObserved: value['budgetObserved'] == true,
+        hitBudget: value['hitBudget'] == true,
+        usageSeconds: value['usageSeconds'] as int?,
+      );
+}
+
 class FocousDevice {
   static const _channel = MethodChannel('com.focous/device');
 
   Future<Plan> load() async =>
       Plan.decode(await _channel.invokeMethod<String>('load'));
 
-  Future<void> save(Plan plan) => _channel.invokeMethod('save', plan.encode());
+  Future<Plan?> save(Plan plan) async {
+    final merged = await _channel.invokeMethod<String>('save', plan.encode());
+    return merged == null ? null : Plan.decode(merged);
+  }
+
+  Future<void> acknowledgeWidget(Plan plan) =>
+      _channel.invokeMethod('acknowledgeWidget', plan.encode());
 
   Future<DeviceStatus> status() async => DeviceStatus.fromPlatform(
     await _channel.invokeMapMethod<Object?, Object?>('status') ?? {},
@@ -576,17 +956,39 @@ class FocousDevice {
     );
   }
 
-  Future<bool> openScreenTime() async =>
-      await _channel.invokeMethod<bool>('screenTime') ?? false;
+  Future<bool> openScreenTime({bool showUsage = false}) async =>
+      await _channel.invokeMethod<bool>(
+        'screenTime',
+        showUsage ? true : null,
+      ) ??
+      false;
+
+  Future<void> openRecentScreenTimeUsage() =>
+      _channel.invokeMethod('recentScreenTimeUsage');
+
+  Future<List<ProtectionDay>> protectionStats() async =>
+      (await _channel.invokeListMethod<Object?>('protectionStats') ?? [])
+          .whereType<Map<Object?, Object?>>()
+          .map(ProtectionDay.fromPlatform)
+          .toList();
+
+  Future<void> enableScreenTime() => _channel.invokeMethod('enableScreenTime');
 
   Future<void> applyWallpaper() => _channel.invokeMethod('wallpaper');
 
-  void onAction(Future<void> Function()? listener) {
+  void onAction(
+    Future<void> Function()? listener, {
+    Future<void> Function()? onSyncStatus,
+  }) {
     _channel.setMethodCallHandler(
       listener == null
           ? null
           : (call) async {
-              if (call.method == 'actionReady') await listener();
+              if (call.method == 'actionReady') {
+                await listener();
+              } else if (call.method == 'syncStatusChanged') {
+                await onSyncStatus?.call();
+              }
             },
     );
   }

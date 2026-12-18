@@ -1,6 +1,7 @@
 package com.focous.focous
 
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -13,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -20,6 +22,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONObject
 import java.util.Calendar
 
 class FocusMonitor : Service() {
@@ -30,28 +33,55 @@ class FocusMonitor : Service() {
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
     private var overlay: View? = null
-    private var shieldedState: Triple<Restriction, FocusStep?, String>? = null
+    private data class ShieldState(
+        val packageName: String, val restriction: Restriction, val step: FocusStep?, val goal: String,
+        val unfinished: Boolean, val bonus: Boolean, val message: String,
+        val openingVisit: Long? = null,
+    )
+    private data class OpeningAllowance(val packageName: String, val visit: Long, val expiresAt: Long)
+
+    private var shieldedState: ShieldState? = null
+    private var openingAllowance: OpeningAllowance? = null
     private var lastVisit: Long? = null
+    private var lastBlockedVisit: Long? = null
     private var lastStep: Pair<String, String>? = null
     private var day = ""
     private val sentLimit = mutableSetOf<String>()
     private val openingNudge = mutableMapOf<String, Long>()
+    private var visitCheckpoint = 0
+    private var usageNotice: Pair<String, String>? = null
+    // A rolling schedule may contain hundreds of future steps. Parse it once per save.
+    private var lastPlanText: String? = null
+    private var cachedPlan = JSONObject()
 
     private val poll = object : Runnable {
         override fun run() {
-            val config = prefs.data()
+            val encoded = prefs.encoded()
+            if (encoded != lastPlanText) {
+                lastPlanText = encoded
+                cachedPlan = encoded?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+            }
+            val config = cachedPlan
             val clock = Calendar.getInstance()
             val now = clock.timeInMillis
+            QuietFocus.reconcileIfDue(this@FocusMonitor, config, now)
             val rules = prefs.rules(config, clock)
-            if (!prefs.canMonitor(config, rules, now)) {
+            val overlayAllowed = prefs.overlayEnabled()
+            val coverage = prefs.coverage(config, rules, now, overlay = overlayAllowed)
+            if (coverage == ProtectionCoverage.OFF) {
                 removeShield()
                 stopSelf()
                 return
             }
+            val partial = coverage == ProtectionCoverage.PARTIAL
             if (!power.isInteractive || keyguard.isKeyguardLocked) {
                 removeShield()
                 StepPopup.hideRecovery()
                 lastVisit = null
+                lastBlockedVisit = null
+                openingAllowance = null
+                visitCheckpoint = 0
+                updateMonitorNotice(null, partial)
                 handler.postDelayed(this, 4000)
                 return
             }
@@ -66,9 +96,15 @@ class FocusMonitor : Service() {
             val entered = sample.foreground != null && sample.visit != lastVisit
             if (entered) {
                 lastVisit = sample.visit
+                visitCheckpoint = 0
                 StepPopup.hideRecovery()
             }
-            val next = prefs.focusStep(config, clock)
+            val elapsed = SystemClock.elapsedRealtime()
+            openingAllowance = openingAllowance?.takeIf {
+                (sample.foreground == null || it.packageName == sample.foreground) &&
+                    it.visit == sample.visit && it.expiresAt > elapsed
+            }
+            val next = prefs.focusStep(config, clock, rules)
             val nextKey = next?.let { it.id to it.title }
             val stepChanged = nextKey != lastStep
             if (stepChanged) {
@@ -79,50 +115,118 @@ class FocusMonitor : Service() {
                 StepPopup.hideRecovery()
             }
             val rule = rules.apps[sample.foreground]
+            var blockedApp: String? = null
             if (rule == null) {
+                updateMonitorNotice(null, partial)
                 removeShield()
                 StepPopup.hideRecovery()
             } else {
                 val goal = config.optString("goal").ifBlank { "your target" }
-                val restriction = rules.restriction(rule, sample.milliseconds)
-                val shieldShown = restriction?.hard == true && prefs.overlayEnabled() &&
-                    showShield(restriction, next, goal)
-                if (!shieldShown) {
+                val pending = prefs.pending(config, today) > 0
+                val original = rules.restriction(rule, sample.milliseconds)
+                val earned = prefs.earnedTime(today)?.takeIf {
+                    !pending && it.app == rule.packageName && now < it.until && original?.scheduled != true
+                }
+                val restriction = if (earned == null) original else null
+                val usage = rules.usageSummary(rule, sample.milliseconds, earned?.until, now)
+                updateMonitorNotice(rule.name to usage, partial)
+                val bonus = restriction?.scheduled == false && prefs.canEarnTime(config, today)
+                val shieldShown = restriction?.hard == true && overlayAllowed &&
+                    showShield(ShieldState(rule.packageName, restriction, rules.taskFor(rule) ?: next, goal,
+                        pending, bonus, rule.message)) {
+                        val current = Calendar.getInstance()
+                        if (prefs.redeemTime(rule.packageName, DevicePlan.todayKey(current), current.timeInMillis)) {
+                            removeShield()
+                        }
+                    }
+                if (shieldShown && lastBlockedVisit != sample.visit) {
+                    lastBlockedVisit = sample.visit
+                    blockedApp = rule.packageName
+                }
+                val openingShown = restriction?.hard != true && earned == null && rule.openingPause &&
+                    overlayAllowed && openingAllowance == null &&
+                    showShield(ShieldState(
+                        rule.packageName,
+                        Restriction("opening", "Open ${rule.name}?", "Your usual limits still apply.", hard = true),
+                        next ?: prefs.upcomingToday(config, today), goal, pending, false, "", openingVisit = sample.visit,
+                    )) {
+                        openingAllowance = OpeningAllowance(rule.packageName, sample.visit,
+                            SystemClock.elapsedRealtime() + openingTimeMs)
+                        // Recheck the current rules before removing the shield.
+                        handler.removeCallbacks(this)
+                        handler.post(this)
+                    }
+                if (!shieldShown && !openingShown) {
                     removeShield()
-                    maybeNudge(rule, next, goal, entered || stepChanged, restriction, now)
+                    val checkpoint = rule.checkpoint(sample.visitMilliseconds)
+                    if (checkpoint > visitCheckpoint) {
+                        visitCheckpoint = checkpoint
+                        val minutes = checkpoint * rule.nudgeMinutes
+                        Notes.nudge(this@FocusMonitor, next, goal, null, usage, minutes, rule)
+                        StepPopup.showUsage(this@FocusMonitor, rule, minutes, usage, next)
+                    } else if (earned == null) {
+                        maybeNudge(rule, next, goal, entered || stepChanged, restriction, now, usage)
+                    }
                 }
             }
-            handler.postDelayed(this, 1000)
+            ProtectionStats.record(this@FocusMonitor, today, sample.milliseconds,
+                rules.atBudget(sample.milliseconds), blockedApp)
+            val remaining = openingAllowance?.expiresAt?.minus(SystemClock.elapsedRealtime())
+            handler.postDelayed(this, remaining?.coerceIn(1, 1000) ?: 1000)
         }
     }
 
     private fun maybeNudge(
         rule: AppRule, step: FocusStep?, goal: String, entered: Boolean,
-        restriction: Restriction?, now: Long,
+        restriction: Restriction?, now: Long, usage: String,
     ) {
-        val resumed = entered && step?.started == true
+        val resumed = rule.earlyNudge && entered && step?.started == true
         val firstLimit = restriction != null &&
             sentLimit.add("${rule.packageName}:${restriction.key}:${restriction.hard}")
         val last = openingNudge[rule.packageName]
-        val normalOpening = entered && restriction == null && (last == null || now - last >= 20 * 60_000L)
+        val normalOpening = rule.earlyNudge && entered && restriction == null &&
+            (last == null || now - last >= 20 * 60_000L)
         if (!resumed && !firstLimit && !normalOpening) return
         if (restriction == null) openingNudge[rule.packageName] = now
-        val shown = Notes.nudge(this, step, goal, restriction)
-        if (!shown && resumed && (restriction?.hard ?: rule.hard) && step != null) {
+        val shown = Notes.nudge(this, step, goal, restriction, usage, rule = rule)
+        if (!shown && resumed && (restriction?.hard ?: rule.hard)) {
             StepPopup.showRecovery(this, step)
         }
+    }
+
+    private fun updateMonitorNotice(summary: Pair<String, String>?, partial: Boolean) {
+        val notice = if (partial) {
+            val usage = summary?.let { "${it.first} · ${it.second}\n" }.orEmpty()
+            "FOCOUS · Partial protection" to "${usage}Open Focus to restore missing permissions."
+        } else summary
+        if (usageNotice == notice) return
+        usageNotice = notice
+        getSystemService(NotificationManager::class.java).notify(
+            Notes.monitorId, Notes.monitor(this, notice?.first, notice?.second),
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        usageNotice = null
         val notification = Notes.monitor(this)
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(Notes.monitorId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(Notes.monitorId, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(Notes.monitorId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(Notes.monitorId, notification)
+            }
+        } catch (error: RuntimeException) {
+            // Some devices defer startup until the user opens the app after boot.
+            android.util.Log.w("FocusMonitor", "Protection could not start", error)
+            runCatching { Notes.restoreNeeded(this) }
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
         running = true
+        runCatching { QuietFocus.sync(this, prefs.data()) }
+        getSystemService(NotificationManager::class.java).cancel(Notes.restoreNoticeId)
         handler.removeCallbacks(poll)
         handler.post(poll)
         return START_STICKY
@@ -137,9 +241,13 @@ class FocusMonitor : Service() {
         super.onDestroy()
     }
 
-    private fun showShield(restriction: Restriction, step: FocusStep?, goal: String): Boolean {
-        val state = Triple(restriction, step, goal)
-        if (state == shieldedState && overlay != null) return true
+    private fun showShield(state: ShieldState, useApp: () -> Unit): Boolean {
+        if (state == shieldedState && overlay != null) {
+            ShieldTime.visible(this, state.packageName)
+            return true
+        }
+        val (_, restriction, step, goal, unfinished, bonus, message, openingVisit) = state
+        val opening = openingVisit != null
         StepPopup.hideRecovery()
         removeShield()
 
@@ -150,7 +258,7 @@ class FocusMonitor : Service() {
             setBackgroundColor(backdrop)
             isFillViewport = true
             isFocusableInTouchMode = true
-            contentDescription = "FOCOUS Hard Mode"
+            contentDescription = if (opening) "FOCOUS opening pause" else "FOCOUS Hard Mode"
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -167,14 +275,22 @@ class FocusMonitor : Service() {
                 setPadding(0, dp(top), 0, dp(6))
             })
         }
-        text("FOCOUS  /  HARD MODE", 13f, accent, true)
+        text(if (opening) "FOCOUS  /  OPENING PAUSE" else "FOCOUS  /  HARD MODE", 13f, accent, true)
         val headline = if (restriction.key.startsWith("app:")) "Time’s up." else restriction.title
         text(headline, 36f, Color.WHITE, true, 12)
-        text("${restriction.detail} Put the next five into $goal.", 18f, secondary, false, 8)
+        text(restriction.detail, 18f, secondary, false, 8)
+        if (!opening && !restriction.scheduled && unfinished) {
+            text("Your work is still unfinished, and you’re back here. Close this and put five minutes into $goal.",
+                18f, Color.WHITE, true, 8)
+        } else if (!opening && !restriction.scheduled && !bonus && message.isBlank()) {
+            text("You set a limit. Keep that promise to yourself.", 18f, Color.WHITE, true, 8)
+        }
+        if (bonus) text("Today’s work is done. You earned one five-minute break.", 18f, secondary, false, 8)
+        if (!bonus && message.isNotBlank()) text(message, 18f, accent, true, 8)
         if (step != null) {
             text(if (step.started) "PICK UP WHERE YOU LEFT OFF" else "YOUR NEXT STEP", 12f, accent, true, 24)
             text(step.title, 24f, Color.WHITE, true)
-            if (step.started) text("Try just 5 more minutes.", 16f, secondary, false, 6)
+            if (!opening && step.started) text("Try just 5 more minutes.", 16f, secondary, false, 6)
         }
 
         fun button(label: String, primary: Boolean, click: () -> Unit) {
@@ -191,16 +307,25 @@ class FocusMonitor : Service() {
         }
         val startLabel = when {
             step == null -> "Choose a next step"
+            opening -> "Start my next step"
             step.started -> "Try 5 more minutes"
             else -> "Start 5 minutes"
         }
-        button(startLabel, true) {
-            if (step == null) open("start") else open("focusStep", step.id)
+        if (bonus) {
+            button("Use my 5 minutes", true, useApp)
+        } else if (step != null || unfinished || opening) {
+            button(startLabel, true) {
+                if (step == null) open("start") else open("focusStep", step.id)
+            }
         }
-        button("Manage limit in FOCOUS", false) { open("focus") }
-        button("Go home", false) {
-            runCatching { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        if (opening) {
+            button("Use the app for 2 minutes", false, useApp)
+        } else {
+            button("Manage limit in FOCOUS", false) { open("focus") }
+            button("Go home", false) {
+                runCatching { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
         }
 
         val overlayType = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -215,18 +340,20 @@ class FocusMonitor : Service() {
             windows.addView(frame, parameters)
             overlay = frame
             shieldedState = state
+            ShieldTime.visible(this, state.packageName)
         }.isSuccess
     }
 
     private fun open(action: String, stepId: String? = null) {
         val intent = if (stepId != null) StepAlarms.stepIntent(this, stepId, action)
-            else Intent(this, MainActivity::class.java).putExtra(DevicePlan.actionExtra, action)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            else Intent(this, InternalActionActivity::class.java).putExtra(DevicePlan.actionExtra, action)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { startActivity(intent) }
     }
 
     private fun removeShield() {
         overlay?.let { runCatching { windows.removeView(it) } }
+        ShieldTime.hidden()
         overlay = null
         shieldedState = null
     }
@@ -234,6 +361,8 @@ class FocusMonitor : Service() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val openingTimeMs = 120_000L
+
         @Volatile var running = false
             private set
     }

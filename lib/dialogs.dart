@@ -1,5 +1,206 @@
 part of 'views.dart';
 
+class WallpaperQuotesDialog extends StatefulWidget {
+  const WallpaperQuotesDialog(this.quotes, {super.key});
+
+  final List<String> quotes;
+
+  @override
+  State<WallpaperQuotesDialog> createState() => _WallpaperQuotesDialogState();
+}
+
+class _WallpaperQuotesDialogState extends State<WallpaperQuotesDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _text = TextEditingController(text: widget.quotes.join('\n'));
+
+  List<String> get _quotes => _text.text
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Custom quotes'),
+    scrollable: true,
+    content: Form(
+      key: _form,
+      child: TextFormField(
+        controller: _text,
+        minLines: 3,
+        maxLines: 8,
+        decoration: const InputDecoration(
+          labelText: 'One quote per line',
+          helperText: 'Clear the list to use FOCOUS quotes.',
+        ),
+        validator: (_) =>
+            _quotes.length > 8 || _quotes.any((quote) => quote.length > 100)
+            ? 'Use up to 8 quotes, with 100 characters each.'
+            : null,
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (_form.currentState!.validate()) Navigator.pop(context, _quotes);
+        },
+        child: const Text('Save quotes'),
+      ),
+    ],
+  );
+}
+
+class GoalsSheet extends StatelessWidget {
+  const GoalsSheet({super.key, required this.plan});
+
+  final Plan plan;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+      ),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        children: [
+          const SectionTitle('Your goals'),
+          if (plan.goal.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.track_changes),
+              title: Text(plan.goal),
+              subtitle: const Text('Current goal'),
+              trailing: IconButton(
+                tooltip: 'Archive current goal',
+                icon: const Icon(Icons.archive_outlined),
+                onPressed: () => Navigator.pop(context, 'archive'),
+              ),
+            ),
+          for (final goal in plan.savedGoals.where((goal) => !goal.archived))
+            ListTile(
+              leading: const Icon(Icons.layers_outlined),
+              title: Text(goal.title.isEmpty ? 'Untitled goal' : goal.title),
+              onTap: () => Navigator.pop(context, goal.id),
+            ),
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('Add a goal'),
+            onTap: () => Navigator.pop(context, 'new'),
+          ),
+          if (plan.savedGoals.any((goal) => goal.archived)) ...[
+            const Divider(),
+            const SectionTitle('Archived goals'),
+            for (final goal in plan.savedGoals.where((goal) => goal.archived))
+              ListTile(
+                leading: const Icon(Icons.unarchive_outlined),
+                title: Text(goal.title),
+                subtitle: const Text('Tap to restore and open'),
+                onTap: () => Navigator.pop(context, goal.id),
+              ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+class TemplatesSheet extends StatelessWidget {
+  const TemplatesSheet({
+    super.key,
+    required this.templates,
+    required this.canSave,
+  });
+
+  final List<WeekTemplate> templates;
+  final bool canSave;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+      ),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        children: [
+          const SectionTitle('Week templates'),
+          ListTile(
+            leading: const Icon(Icons.bookmark_add_outlined),
+            title: const Text('Save the selected week'),
+            enabled: canSave,
+            onTap: canSave ? () => Navigator.pop(context, 'save') : null,
+          ),
+          for (final template in templates)
+            ListTile(
+              title: Text(template.name),
+              subtitle: const Text('Add steps to the selected week'),
+              onTap: () => Navigator.pop(context, template.id),
+              trailing: IconButton(
+                tooltip: 'Remove template',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () =>
+                    Navigator.pop(context, 'remove:${template.id}'),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class TemplateNameDialog extends StatefulWidget {
+  const TemplateNameDialog({super.key});
+
+  @override
+  State<TemplateNameDialog> createState() => _TemplateNameDialogState();
+}
+
+class _TemplateNameDialogState extends State<TemplateNameDialog> {
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Save week template'),
+    content: TextField(
+      controller: _name,
+      autofocus: true,
+      maxLength: 60,
+      onChanged: (_) => setState(() {}),
+      decoration: const InputDecoration(labelText: 'Template name'),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: _name.text.trim().isEmpty
+            ? null
+            : () => Navigator.pop(context, _name.text.trim()),
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
+
 class GoalDialog extends StatefulWidget {
   const GoalDialog({super.key, required this.goal, required this.reason});
   final String goal, reason;
@@ -77,12 +278,16 @@ typedef StepDraft = ({
   int? startMinute,
   int durationMinutes,
   StepReminder reminder,
+  StepRepeat repeat,
+  DateTime? repeatUntil,
+  bool trackHabit,
 });
 
 class StepDialog extends StatefulWidget {
   const StepDialog({
     super.key,
     required this.step,
+    this.series,
     required this.day,
     required this.smaller,
     required this.android,
@@ -91,6 +296,7 @@ class StepDialog extends StatefulWidget {
   });
 
   final Step? step;
+  final StepSeries? series;
   final DateTime day;
   final bool smaller, android;
   final FocousDevice device;
@@ -103,6 +309,11 @@ class StepDialog extends StatefulWidget {
 class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
   final _form = GlobalKey<FormState>();
   late DateTime _day = widget.day;
+  late StepRepeat _repeat = widget.series?.repeat ?? StepRepeat.once;
+  late bool _trackHabit = widget.series?.template.habitId != null;
+  late DateTime? _repeatUntil = widget.series?.until == null
+      ? null
+      : DateTime.parse(widget.series!.until!);
   late int? _minute = widget.smaller ? null : widget.step?.startMinute;
   late StepReminder _reminder = widget.smaller
       ? StepReminder.off
@@ -165,7 +376,14 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
       initialDate: _day,
       lastDate: _day.isAfter(last) ? _day : last,
     );
-    if (result != null && mounted) setState(() => _day = result);
+    if (result != null && mounted) {
+      setState(() {
+        _day = result;
+        if (_repeatUntil?.isBefore(_firstOccurrence) == true) {
+          _repeatUntil = _firstOccurrence;
+        }
+      });
+    }
   }
 
   Future<void> _pickTime() async {
@@ -192,15 +410,39 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
     ),
   );
 
+  DateTime get _firstOccurrence =>
+      _repeat == StepRepeat.weekdays &&
+          widget.series == null &&
+          _day.weekday > DateTime.friday
+      ? calendarDay(_day, 8 - _day.weekday)
+      : _day;
+
   void _save() {
     if (!_form.currentState!.validate()) return;
     Navigator.pop<StepDraft>(context, (
       title: _text.text.trim(),
-      day: _day,
+      day: _firstOccurrence,
       startMinute: _minute,
       durationMinutes: int.parse(_minutes.text),
       reminder: _minute == null ? StepReminder.off : _reminder,
+      repeat: _repeat,
+      repeatUntil: _repeatUntil,
+      trackHabit: _repeat != StepRepeat.once && _trackHabit,
     ));
+  }
+
+  Future<void> _pickRepeatUntil() async {
+    final today = calendarDay(DateTime.now());
+    final base = _firstOccurrence.isAfter(today) ? _firstOccurrence : today;
+    final initial = _repeatUntil ?? calendarDay(base, 27);
+    final last = DateTime(base.year + 20, 12, 31);
+    final result = await showDatePicker(
+      context: context,
+      firstDate: _firstOccurrence,
+      initialDate: initial,
+      lastDate: initial.isAfter(last) ? initial : last,
+    );
+    if (result != null && mounted) setState(() => _repeatUntil = result);
   }
 
   @override
@@ -209,7 +451,9 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
     final hasReminder = time != null && _reminder != StepReminder.off;
     return AlertDialog(
       title: Text(
-        widget.smaller
+        widget.series != null
+            ? 'Edit series'
+            : widget.smaller
             ? 'Make it smaller'
             : widget.step == null
             ? 'Add a step'
@@ -240,12 +484,72 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.calendar_today_outlined),
-              title: const Text('Date'),
+              title: Text(widget.series == null ? 'Date' : 'Series starts'),
               subtitle: Text(
                 MaterialLocalizations.of(context).formatMediumDate(_day),
               ),
-              onTap: _pickDate,
+              onTap: widget.series == null ? _pickDate : null,
             ),
+            if (widget.series != null)
+              const Text(
+                'Changes apply from today. Completed, started and moved steps keep their details.',
+              ),
+            if (widget.step == null || widget.series != null) ...[
+              DropdownButtonFormField<StepRepeat>(
+                initialValue: _repeat,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Repeat'),
+                items: [
+                  for (final repeat in StepRepeat.values)
+                    if (widget.series == null || repeat != StepRepeat.once)
+                      DropdownMenuItem(
+                        value: repeat,
+                        child: Text(repeat.label),
+                      ),
+                ],
+                onChanged: (repeat) => setState(() {
+                  _repeat = repeat ?? StepRepeat.once;
+                  if (_repeatUntil?.isBefore(_firstOccurrence) == true) {
+                    _repeatUntil = _firstOccurrence;
+                  }
+                }),
+              ),
+              if (_repeat == StepRepeat.weekdays &&
+                  widget.series == null &&
+                  _day.weekday > DateTime.friday)
+                const Text('Your first step will be on Monday.'),
+              if (_repeat != StepRepeat.once)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.event_repeat_outlined),
+                  title: const Text('Repeat through'),
+                  subtitle: Text(
+                    _repeatUntil == null
+                        ? 'No end date'
+                        : MaterialLocalizations.of(
+                            context,
+                          ).formatFullDate(_repeatUntil!),
+                  ),
+                  trailing: _repeatUntil == null
+                      ? null
+                      : IconButton(
+                          tooltip: 'Remove end date',
+                          icon: const Icon(Icons.clear),
+                          onPressed: () => setState(() => _repeatUntil = null),
+                        ),
+                  onTap: _pickRepeatUntil,
+                ),
+              if (_repeat != StepRepeat.once)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _trackHabit,
+                  title: const Text('Track as a habit'),
+                  subtitle: const Text(
+                    'Complete each step on its scheduled day to build a streak. Late completions still appear in your history.',
+                  ),
+                  onChanged: (value) => setState(() => _trackHabit = value),
+                ),
+            ],
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.schedule_outlined),
@@ -296,12 +600,6 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Step reminder'),
               items: StepReminder.values
-                  .where(
-                    (choice) =>
-                        widget.android ||
-                        choice != StepReminder.hard ||
-                        _reminder == choice,
-                  )
                   .map(
                     (choice) => DropdownMenuItem(
                       value: choice,
@@ -322,13 +620,29 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
                 style: TextStyle(color: muted),
               ),
             ],
+            if (!_status.timerAlerts && (!hasReminder || _status.notifications))
+              _permission(
+                'Allow notifications to hear when your focus timer finishes.',
+                'Enable notifications',
+                widget.android ? 'timerAlerts' : 'notifications',
+              ),
+            if (!hasReminder && widget.android && !_status.exactAlarms)
+              _permission(
+                'Android may delay the timer alert without precise timing.',
+                'Enable precise timing',
+                'exactAlarms',
+              ),
             if (hasReminder) ...[
               const SizedBox(height: 8),
               Text(
                 _reminder == StepReminder.hard
                     ? widget.android
-                          ? 'Pings 10 minutes before and after. At 15 minutes, it rings and vibrates until you start or dismiss. Dismissing shows a 10-second message.'
-                          : 'Pings 10 minutes before, at start time, and 10 minutes after. At 15 minutes, iOS 26 can ring with alarm permission. Other iPhones use a notification. Open the final alert for a 10-second prompt.'
+                          ? _status.notifications && _status.alarmControls
+                                ? 'Pings 10 minutes before and after. At 15 minutes, it rings and vibrates until you start or dismiss. Dismissing shows a 10-second message.'
+                                : 'Ringing is off until alarm controls are available. A pop-up can still appear if allowed.'
+                          : _status.systemAlarmsAuthorized
+                          ? 'Pings 10 minutes before, at start time, and 10 minutes after. An alarm rings 15 minutes after the start time if you haven’t started the step.'
+                          : 'Pings 10 minutes before, at start time, and 10 minutes after. Open the urgent notification at 15 minutes for a 10-second prompt.'
                     : widget.android
                     ? 'Pings 10 minutes before and after. A motivational prompt follows at 15 minutes.'
                     : 'Pings 10 minutes before, at start time, and 10 minutes after. A motivational prompt follows at 15 minutes.',
@@ -336,11 +650,35 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
               ),
               if (!_status.notifications)
                 _permission(
-                  _reminder == StepReminder.hard
+                  widget.android && _reminder == StepReminder.hard
                       ? 'Allow notifications for the pings and the alarm controls on your lock screen.'
                       : 'Allow notifications to receive the step pings.',
                   'Enable notifications',
                   'notifications',
+                ),
+              if (widget.android && _status.notifications && !_status.stepPings)
+                _permission(
+                  'Scheduled step pings are muted.',
+                  'Enable step reminders',
+                  'stepPings',
+                ),
+              if (widget.android &&
+                  _status.notifications &&
+                  _reminder == StepReminder.hard &&
+                  !_status.alarmControls)
+                _permission(
+                  'Allow alarm controls so you can stop a ringing reminder.',
+                  'Enable hard alarms',
+                  'alarmControls',
+                ),
+              if (!widget.android &&
+                  _reminder == StepReminder.hard &&
+                  _status.systemAlarmsAvailable &&
+                  !_status.systemAlarmsAuthorized)
+                _permission(
+                  'Allow alarms to ring when a hard reminder reaches 15 minutes.',
+                  'Allow alarms',
+                  'systemAlarms',
                 ),
               if (widget.android && !_status.exactAlarms)
                 _permission(
@@ -365,7 +703,13 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
         ),
         FilledButton(
           onPressed: _save,
-          child: Text(widget.smaller ? 'Save smaller step' : 'Save step'),
+          child: Text(
+            widget.series != null
+                ? 'Save series'
+                : widget.smaller
+                ? 'Save smaller step'
+                : 'Save step',
+          ),
         ),
       ],
     );
@@ -373,7 +717,13 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
 }
 
 class StepQuoteDialog extends StatefulWidget {
-  const StepQuoteDialog({super.key, required this.step, required this.hard});
+  const StepQuoteDialog({
+    super.key,
+    required this.step,
+    required this.hard,
+    this.motivation = '',
+  });
+  final String motivation;
   final Step step;
   final bool hard;
 
@@ -406,6 +756,7 @@ class _StepQuoteDialogState extends State<StepQuoteDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: _left == 0,
     child: AlertDialog(
+      scrollable: true,
       title: Text(
         widget.hard ? 'Start today.' : 'There’s still time to start.',
       ),
@@ -423,6 +774,10 @@ class _StepQuoteDialogState extends State<StepQuoteDialog> {
             widget.step.title,
             style: const TextStyle(color: lime, fontWeight: FontWeight.w700),
           ),
+          if (widget.motivation.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(widget.motivation),
+          ],
           if (_left > 0) ...[
             const SizedBox(height: 16),
             Text(
@@ -616,9 +971,15 @@ class ReviewSheet extends StatelessWidget {
     required this.completed,
     required this.total,
     required this.due,
+    required this.canCarry,
+    this.goalTitles = const {},
+    this.laterToday = 0,
   });
   final int completed, total;
   final List<Step> due;
+  final bool canCarry;
+  final Map<String, String> goalTitles;
+  final int laterToday;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -636,22 +997,65 @@ class ReviewSheet extends StatelessWidget {
           ),
           const SizedBox(height: 7),
           Text(
-            '$completed of $total steps completed this week.',
+            '$completed of $total ${total == 1 ? 'step' : 'steps'} completed this week.',
             style: const TextStyle(color: muted),
           ),
           const SizedBox(height: 12),
-          if (due.isEmpty)
+          if (goalTitles.isNotEmpty)
+            const Text(
+              'Across all active goals',
+              style: TextStyle(color: muted),
+            ),
+          if (laterToday > 0)
+            Text(
+              '$laterToday scheduled for later today. Finish these too to earn your break.',
+            ),
+          if (due.isEmpty && laterToday == 0)
             const Text('You have no unfinished steps due.')
-          else ...[
-            const Text('Choose a step to finish, shrink, or reschedule.'),
+          else if (due.isNotEmpty) ...[
+            const Text('Choose a small step to get moving again.'),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, (
+                    action: 'start',
+                    step: due.first,
+                  )),
+                  child: const Text('Start 5 minutes'),
+                ),
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(context, (
+                    action: 'smaller',
+                    step: due.first,
+                  )),
+                  child: const Text('Make next step smaller'),
+                ),
+                if (canCarry)
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.pop(context, (
+                      action: 'carry',
+                      step: null as Step?,
+                    )),
+                    icon: const Icon(Icons.event_available_outlined),
+                    label: const Text('Move unfinished tasks to tomorrow'),
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
             for (final step in due)
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const IconTile(Icons.arrow_forward),
                 title: Text(step.title),
+                subtitle: goalTitles[step.id] == null
+                    ? null
+                    : Text(goalTitles[step.id]!),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.pop(context, step),
+                onTap: () =>
+                    Navigator.pop(context, (action: 'open', step: step)),
               ),
           ],
         ],

@@ -1,7 +1,75 @@
 import XCTest
+import DeviceActivity
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  @MainActor
+  func testReminderInboxSurvivesLegacyUpgradeAndDrainsOnce() async throws {
+    let suite = "focous.runner-tests.\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("week", forKey: "focous.widget-action")
+    WidgetPlanStore.enqueue("hardQuote:a", defaults: defaults)
+    WidgetPlanStore.enqueue("quickStep:b", defaults: defaults)
+    XCTAssertEqual(WidgetPlanStore.takeAction(defaults: defaults), "week")
+    XCTAssertEqual(WidgetPlanStore.takeAction(defaults: defaults), "hardQuote:a")
+    XCTAssertEqual(WidgetPlanStore.takeAction(defaults: defaults), "quickStep:b")
+    XCTAssertNil(WidgetPlanStore.takeAction(defaults: defaults))
+  }
+
+  func testWidgetCompletionMergesIntoActiveGoalAndShieldWithoutEndingOtherTimer() throws {
+    let now = Date()
+    let day = RecoveryPlan.dayKey(now)
+    let step = #"{"id":"next","day":"\#(day)","title":"Read"}"#
+    let original = """
+      {"steps":[],"session":{"stepId":"other"},"otherGoalSteps":[\(step)],
+       "savedGoals":[{"id":"second","steps":[\(step)]}],"taskLock":{"stepId":"next"}}
+      """
+    let before = try JSONDecoder().decode(RecoveryPlan.self, from: Data(original.utf8))
+    XCTAssertEqual(before.next(at: now)?.id, "next")
+    let journal = ["next": Int64(now.timeIntervalSince1970 * 1000)]
+    let merged = try WidgetPlanStore.merge(original, journal: journal)
+    let after = try JSONDecoder().decode(RecoveryPlan.self, from: Data(merged.utf8))
+    XCTAssertNil(after.next(at: now))
+    XCTAssertNil(after.lockedStep)
+    XCTAssertEqual(after.session?.stepId, "other")
+    XCTAssertTrue(after.completedWork(at: now))
+    XCTAssertEqual(try WidgetPlanStore.merge(merged, journal: journal), merged)
+  }
+
+  func testShortBlocksAcrossMidnightDoNotStartDuringPadding() throws {
+    let window = ScreenTimeBlock.monitorWindow(start: 1438, end: 3)
+    XCTAssertEqual(window.start, 1427)
+    XCTAssertEqual(window.warning, 5)
+    XCTAssertNil(ScreenTimeBlock.monitorWindow(start: 600, end: 615).warning)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+    let before = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 23, minute: 57)))
+    let block = ScreenTimeBlock(name: "Read", days: [6], start: 1438, end: 3)
+    XCTAssertFalse(block.isActive(before, calendar: calendar))
+    XCTAssertTrue(block.isActive(before.addingTimeInterval(60), calendar: calendar))
+    XCTAssertTrue(block.isActive(before.addingTimeInterval(240), calendar: calendar))
+    XCTAssertFalse(block.isActive(before.addingTimeInterval(360), calendar: calendar))
+  }
+
+  @available(iOS 16.0, *)
+  func testOnlyMatchingBonusTimerEndsBreakAndKeepsRedemption() throws {
+    var state = ScreenTimeState()
+    let now = Date()
+    let reward = EarnedBreak(id: UUID(), ruleID: UUID(), day: RecoveryPlan.dayKey(now),
+                             until: now.addingTimeInterval(0.75))
+    state.earnedBreak = reward
+    state.finishEarnedBreak(for: DeviceActivityName("focous.earned.\(UUID())"))
+    XCTAssertEqual(state.earnedBreak, reward)
+    let activity = DeviceActivityName("focous.earned.\(reward.id)")
+    state.finishEarnedBreak(for: activity)
+    state.finishEarnedBreak(for: activity)
+    let expired = try XCTUnwrap(state.earnedBreak)
+    XCTAssertLessThanOrEqual(expired.until, now)
+    XCTAssertEqual(expired.day, reward.day)
+    XCTAssertEqual(expired.ruleID, reward.ruleID)
+  }
+
   @available(iOS 16.0, *)
   func testExistingScreenTimeFileKeepsItsSettingsOnUpgrade() throws {
     let revision = UUID()
@@ -38,5 +106,23 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse(state.enabled)
     XCTAssertNil(state.pauseAt)
     XCTAssertEqual(state.settings.pauseDelay, 15)
+  }
+
+  func testEarnedBreakRequiresCompletedWorkTodayAndNoUnfinishedTasks() throws {
+    let now = Date()
+    let today = RecoveryPlan.dayKey(now)
+    let yesterday = RecoveryPlan.dayKey(now.addingTimeInterval(-86400))
+    func makePlan(_ steps: String) throws -> RecoveryPlan {
+      let json = "{\"steps\":[\(steps)]}"
+      return try JSONDecoder().decode(RecoveryPlan.self, from: Data(json.utf8))
+    }
+    let complete = "{\"id\":\"1\",\"title\":\"Write\",\"day\":\"\(today)\",\"done\":true}"
+    let laterToday = "{\"id\":\"2\",\"title\":\"Run\",\"day\":\"\(today)\",\"startMinute\":1439}"
+    let outstanding = "{\"id\":\"3\",\"title\":\"Read\",\"day\":\"\(yesterday)\"}"
+
+    XCTAssertFalse(try makePlan("").completedWork(at: now))
+    XCTAssertTrue(try makePlan(complete).completedWork(at: now))
+    XCTAssertFalse(try makePlan("\(complete),\(laterToday)").completedWork(at: now))
+    XCTAssertFalse(try makePlan("\(complete),\(outstanding)").completedWork(at: now))
   }
 }

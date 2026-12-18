@@ -45,16 +45,24 @@ internal object MotivationalWallpaper {
     private fun render(plan: JSONObject, step: FocusStep?, now: Calendar): Bitmap {
         val frequency = plan.optInt("wallpaperFrequency")
         val twice = frequency == 2
-        val hour = now.get(Calendar.HOUR_OF_DAY)
+        val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+        val first = plan.optInt("firstQuoteMinute", 480).coerceIn(0, 1439)
+        val second = plan.optInt("secondQuoteMinute", 1200).coerceIn(0, 1439)
         val quoteDay = now.clone() as Calendar
-        if (frequency > 0 && hour < 8) quoteDay.add(Calendar.DAY_OF_YEAR, -1)
-        val variation = if (twice && (hour >= 20 || hour < 8)) 1 else 0
+        if (frequency > 0 && minute < first) quoteDay.add(Calendar.DAY_OF_YEAR, -1)
+        val variation = if (twice && (minute >= second || minute < first)) 1 else 0
         val day = (quoteDay.get(Calendar.DAY_OF_YEAR) + quoteDay.get(Calendar.YEAR)) *
             (if (twice) 2 else 1)
-        val quote = quotes[(day + variation) % quotes.size]
+        val personal = plan.optJSONArray("wallpaperQuotes")?.let { list ->
+            (0 until minOf(list.length(), 8)).map { list.optString(it).trim().take(100) }.filter(String::isNotEmpty)
+        }.orEmpty()
+        val rotation = personal.ifEmpty { quotes }
+        val quote = rotation[(day + variation) % rotation.size]
         val (background, accent) = when (plan.optString("wallpaperTheme")) {
             "ember" -> Color.rgb(40, 24, 20) to Color.rgb(255, 163, 110)
             "ice" -> Color.rgb(22, 31, 44) to Color.rgb(174, 215, 255)
+            "violet" -> Color.rgb(35, 27, 51) to Color.rgb(221, 196, 255)
+            "slate" -> Color.rgb(25, 31, 33) to Color.rgb(180, 230, 214)
             else -> Color.rgb(23, 26, 20) to Color.rgb(213, 246, 117)
         }
         val bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)

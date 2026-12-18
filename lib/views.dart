@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' hide Step;
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
 import 'plan.dart';
@@ -10,6 +11,8 @@ part 'focus_views.dart';
 part 'dialogs.dart';
 part 'protection_dialogs.dart';
 part 'tutorial.dart';
+part 'progress_view.dart';
+part 'protection_stats_view.dart';
 
 const canvasColor = Color(0xFF101310);
 const ink = Color(0xFF141A0E);
@@ -140,11 +143,13 @@ class PageList extends StatelessWidget {
   const PageList({
     super.key,
     required this.children,
+    this.restorationId,
     this.onRefresh,
     this.showTutorialTarget = false,
   });
 
   final List<Widget> children;
+  final String? restorationId;
   final Future<void> Function()? onRefresh;
   final bool showTutorialTarget;
 
@@ -164,7 +169,12 @@ class PageList extends StatelessWidget {
               children: children,
             ),
           )
-        : ListView(physics: physics, padding: padding, children: children);
+        : ListView(
+            restorationId: restorationId,
+            physics: physics,
+            padding: padding,
+            children: children,
+          );
     return onRefresh == null
         ? list
         : RefreshIndicator(onRefresh: onRefresh!, child: list);
@@ -284,8 +294,10 @@ class TodayView extends StatelessWidget {
     required this.status,
     required this.now,
     required this.sessionStep,
+    this.stepGoal,
     required this.remaining,
     required this.onEditGoal,
+    required this.onManageGoals,
     required this.onAddStep,
     required this.onStep,
     required this.onStart,
@@ -303,8 +315,10 @@ class TodayView extends StatelessWidget {
   final DateTime now;
   final TutorialStage? tutorialStage;
   final Step? sessionStep, tutorialStep, focusStep;
+  final String? stepGoal;
   final Duration remaining;
   final VoidCallback onEditGoal,
+      onManageGoals,
       onAddStep,
       onStart,
       onEndSession,
@@ -327,9 +341,14 @@ class TodayView extends StatelessWidget {
     final addStep = tutorialStage == TutorialStage.addStep;
     final startTimer = tutorialStage == TutorialStage.startTimer;
     final screenTime = status.screenTime;
+    final protection = status.protectionFor(plan, now);
     final protectionRunning = screenTime.available
         ? screenTime.running
-        : status.running;
+        : protection == AndroidProtection.active;
+    final needsAccess =
+        !screenTime.available &&
+        (protection == AndroidProtection.partial ||
+            protection == AndroidProtection.needsAccess);
     final limitCount = screenTime.available
         ? screenTime.limitCount
         : plan.limits.length;
@@ -379,6 +398,11 @@ class TodayView extends StatelessWidget {
                         size: 19,
                       ),
                     ),
+                  IconButton(
+                    onPressed: onManageGoals,
+                    tooltip: 'Manage goals',
+                    icon: const Icon(Icons.layers_outlined, size: 21),
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -411,30 +435,40 @@ class TodayView extends StatelessWidget {
                     style: const TextStyle(color: muted, height: 1.4),
                   ),
                 const SizedBox(height: 15),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: LinearProgressIndicator(
-                          value: thisWeek.isEmpty ? 0 : done / thisWeek.length,
-                          minHeight: 6,
-                          backgroundColor: const Color(0xFF3F4733),
-                          valueColor: const AlwaysStoppedAnimation(lime),
-                          semanticsLabel: 'Weekly progress',
+                LayoutBuilder(
+                  builder: (context, bounds) => Row(
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: LinearProgressIndicator(
+                            value: thisWeek.isEmpty
+                                ? 0
+                                : done / thisWeek.length,
+                            minHeight: 6,
+                            backgroundColor: const Color(0xFF3F4733),
+                            valueColor: const AlwaysStoppedAnimation(lime),
+                            semanticsLabel: 'Weekly progress',
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 14),
-                    Text(
-                      '$done / ${thisWeek.length} this week',
-                      style: const TextStyle(
-                        color: foreground,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
+                      const SizedBox(width: 14),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: bounds.maxWidth * .62,
+                        ),
+                        child: Text(
+                          '$done / ${thisWeek.length} this week',
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(
+                            color: foreground,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ],
@@ -498,7 +532,9 @@ class TodayView extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   subtitle: Text(
-                    next.startMinute == null
+                    stepGoal != null
+                        ? 'From $stepGoal'
+                        : next.startMinute == null
                         ? (next.day == dayKey(now)
                               ? 'Scheduled for today'
                               : 'Ready to pick back up')
@@ -512,7 +548,7 @@ class TodayView extends StatelessWidget {
                   child: FilledButton.icon(
                     onPressed: onStart,
                     icon: const Icon(Icons.play_arrow),
-                    label: Text('Start ${next.durationMinutes} minutes'),
+                    label: Text('Start ${minuteLabel(next.durationMinutes)}'),
                   ),
                 ),
               ],
@@ -549,12 +585,18 @@ class TodayView extends StatelessWidget {
               highlight: protectionRunning,
             ),
             title: Text(
-              protectionRunning ? 'Protection is active' : 'Set an app limit',
+              protectionRunning
+                  ? 'Protection is active'
+                  : needsAccess
+                  ? protection.label
+                  : 'Set an app limit',
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
             subtitle: Text(
               protectionRunning
                   ? '$limitCount app${limitCount == 1 ? '' : 's'} monitored'
+                  : needsAccess
+                  ? 'Open Focus to restore missing permissions.'
                   : 'Choose which apps get in your way.',
             ),
             trailing: const Icon(Icons.chevron_right),
@@ -601,12 +643,14 @@ class WeekView extends StatelessWidget {
     required this.onToggle,
     required this.onStep,
     required this.onReview,
+    required this.onTemplates,
+    required this.onProgress,
   });
 
   final Plan plan;
   final DateTime selectedDay;
   final ValueChanged<DateTime> onSelectDay;
-  final VoidCallback onAddStep, onReview;
+  final VoidCallback onAddStep, onReview, onTemplates, onProgress;
   final ValueChanged<Step> onToggle, onStep;
 
   @override
@@ -622,10 +666,25 @@ class WeekView extends StatelessWidget {
           'Week plan',
           caption:
               '${format.formatShortMonthDay(monday)} – ${format.formatShortMonthDay(calendarDay(monday, 6))}',
-          action: IconButton(
-            tooltip: 'Add a step',
-            icon: const Icon(Icons.add_circle, size: 35),
-            onPressed: onAddStep,
+          action: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Week templates',
+                onPressed: onTemplates,
+                icon: const Icon(Icons.copy_all_outlined),
+              ),
+              IconButton(
+                tooltip: 'Progress',
+                onPressed: onProgress,
+                icon: const Icon(Icons.insights_outlined),
+              ),
+              IconButton(
+                tooltip: 'Add a step',
+                icon: const Icon(Icons.add_circle, size: 35),
+                onPressed: onAddStep,
+              ),
+            ],
           ),
         ),
         Surface(
@@ -635,7 +694,7 @@ class WeekView extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  '$complete of ${week.length} steps done',
+                  '$complete of ${week.length} ${week.length == 1 ? 'step' : 'steps'} done',
                   style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),
@@ -651,12 +710,12 @@ class WeekView extends StatelessWidget {
               onPressed: () => onSelectDay(calendarDay(selectedDay, -7)),
               icon: const Icon(Icons.chevron_left),
             ),
-            const Spacer(),
-            TextButton(
-              onPressed: () => onSelectDay(calendarDay(DateTime.now())),
-              child: const Text('Back to today'),
+            Expanded(
+              child: TextButton(
+                onPressed: () => onSelectDay(calendarDay(DateTime.now())),
+                child: const Text('Back to today', textAlign: TextAlign.center),
+              ),
             ),
-            const Spacer(),
             IconButton(
               tooltip: 'Next week',
               onPressed: () => onSelectDay(calendarDay(selectedDay, 7)),

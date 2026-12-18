@@ -25,3 +25,34 @@ workflows:
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
+
+  ios-preflight:
+    name: FOCOUS iPhone compile and regression checks
+    environment:
+      flutter: 3.44.4
+      xcode: latest
+    scripts:
+      - name: Check shared Flutter code
+        script: |
+          set -e
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - name: Compile the iPhone app and all embedded extensions without signing
+        script: flutter build ios --debug --no-codesign --no-pub
+      - name: Run native Runner tests on an available iPhone simulator
+        script: |
+          set -e
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [d["udid"] for runtime, rows in devices.items() if ".iOS-" in runtime
+                    for d in rows if d["name"].startswith("iPhone")]
+          if not phones:
+              sys.exit("No iPhone simulator is installed on this builder")
+          print(phones[0])')
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner \
+            -configuration Debug -destination "platform=iOS Simulator,id=$device" \
+            -only-testing:RunnerTests -resultBundlePath "$CM_BUILD_DIR/RunnerTests.xcresult"
+    artifacts:
+      - RunnerTests.xcresult

@@ -1,5 +1,41 @@
 part of 'plan.dart';
 
+class TaskLock {
+  const TaskLock(this.stepId, {this.apps = const {}});
+
+  final String stepId;
+  final Set<String> apps;
+
+  Map<String, Object> toJson() => {'stepId': stepId, 'apps': apps.toList()};
+
+  factory TaskLock.fromJson(Map<String, dynamic> json) => TaskLock(
+    json['stepId'] as String,
+    apps: (json['apps'] as List? ?? []).whereType<String>().toSet(),
+  );
+}
+
+String? websiteDomain(String text) {
+  final input = text.trim().toLowerCase();
+  final uri = Uri.tryParse(input.contains('://') ? input : 'https://$input');
+  if (uri == null ||
+      !['https', 'http'].contains(uri.scheme) ||
+      uri.userInfo.isNotEmpty ||
+      uri.host.length > 253) {
+    return null;
+  }
+  final host = uri.host.endsWith('.')
+      ? uri.host.substring(0, uri.host.length - 1)
+      : uri.host;
+  final labels = host.split('.');
+  final label = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+  if (labels.length < 2 ||
+      !labels.every(label.hasMatch) ||
+      !RegExp(r'[a-z]').hasMatch(labels.last)) {
+    return null;
+  }
+  return host;
+}
+
 FocusMode? _appMode(Object? value) =>
     FocusMode.values.where((mode) => mode.name == value).firstOrNull;
 
@@ -106,6 +142,23 @@ class FocusBlock {
         .toSet(),
     startMinute: (json['startMinute'] as int).clamp(0, 1439),
     endMinute: (json['endMinute'] as int).clamp(0, 1439),
+    apps: (json['apps'] as List).whereType<String>().toSet(),
+  );
+}
+
+class QuickFocus {
+  const QuickFocus({required this.until, required this.apps});
+
+  final int until;
+  final Set<String> apps;
+
+  bool isActive(DateTime now) =>
+      apps.isNotEmpty && now.millisecondsSinceEpoch < until;
+
+  Map<String, Object> toJson() => {'until': until, 'apps': apps.toList()};
+
+  factory QuickFocus.fromJson(Map<String, dynamic> json) => QuickFocus(
+    until: json['until'] as int,
     apps: (json['apps'] as List).whereType<String>().toSet(),
   );
 }

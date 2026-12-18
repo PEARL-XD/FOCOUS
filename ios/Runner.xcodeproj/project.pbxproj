@@ -28,6 +28,25 @@
 		F0C100000000000000000004 /* focous-urgent.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000009 /* focous-urgent.wav */; };
 		F0C100000000000000000005 /* focous-reminder.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000008 /* focous-reminder.wav */; };
 		F0C100000000000000000006 /* focous-urgent.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000009 /* focous-urgent.wav */; };
+		F0C200000000000000000002 /* RecoveryPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C200000000000000000001 /* RecoveryPlan.swift */; };
+		F0C200000000000000000003 /* RecoveryPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C200000000000000000001 /* RecoveryPlan.swift */; };
+		F0C210000000000000000007 /* FocusShield.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C210000000000000000003 /* FocusShield.swift */; };
+		F0C210000000000000000009 /* ShieldConfiguration.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F0C210000000000000000002 /* ShieldConfiguration.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F0C210000000000000000014 /* ScreenTimeState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C000000000000000000001 /* ScreenTimeState.swift */; };
+		F0C210000000000000000015 /* RecoveryPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C200000000000000000001 /* RecoveryPlan.swift */; };
+		F0C220000000000000000007 /* FocusShieldAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C220000000000000000003 /* FocusShieldAction.swift */; };
+		F0C220000000000000000009 /* ShieldAction.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F0C220000000000000000002 /* ShieldAction.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F0C220000000000000000014 /* ScreenTimeState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C000000000000000000001 /* ScreenTimeState.swift */; };
+		F0C220000000000000000015 /* RecoveryPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C200000000000000000001 /* RecoveryPlan.swift */; };
+		F0C220000000000000000016 /* ReminderTone.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000007 /* ReminderTone.swift */; };
+		F0C22000000000000000001A /* focous-reminder.wav in Resources */ = {isa = PBXBuildFile; fileRef = F0C100000000000000000008 /* focous-reminder.wav */; };
+		F0C230000000000000000007 /* FocusUsageReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C230000000000000000003 /* FocusUsageReport.swift */; };
+		F0C230000000000000000009 /* UsageReport.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = F0C230000000000000000002 /* UsageReport.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F0C240000000000000000007 /* DailyFocusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C240000000000000000003 /* DailyFocusWidget.swift */; };
+		F0C240000000000000000009 /* FocusWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F0C240000000000000000002 /* FocusWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F0C240000000000000000014 /* RecoveryPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C200000000000000000001 /* RecoveryPlan.swift */; };
+		F0C240000000000000000021 /* WidgetPlanStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C240000000000000000020 /* WidgetPlanStore.swift */; };
+		F0C240000000000000000022 /* WidgetPlanStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0C240000000000000000020 /* WidgetPlanStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -44,6 +63,34 @@
 			proxyType = 1;
 			remoteGlobalIDString = F0C00000000000000000000D;
 			remoteInfo = ScreenTimeMonitor;
+		};
+		F0C21000000000000000000A /* ShieldConfiguration target proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0C210000000000000000001;
+			remoteInfo = ShieldConfiguration;
+		};
+		F0C22000000000000000000A /* ShieldAction target proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0C220000000000000000001;
+			remoteInfo = ShieldAction;
+		};
+		F0C23000000000000000000A /* UsageReport target proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0C230000000000000000001;
+			remoteInfo = UsageReport;
+		};
+		F0C24000000000000000000A /* FocusWidget target proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F0C240000000000000000001;
+			remoteInfo = FocusWidget;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -65,8 +112,22 @@
 			dstSubfolderSpec = 13;
 			files = (
 				F0C00000000000000000000B /* ScreenTimeMonitor.appex in Embed App Extensions */,
+				F0C210000000000000000009 /* ShieldConfiguration.appex in Embed App Extensions */,
+				F0C220000000000000000009 /* ShieldAction.appex in Embed App Extensions */,
+				F0C240000000000000000009 /* FocusWidget.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0C200000000000000000004 /* Embed ExtensionKit Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				F0C230000000000000000009 /* UsageReport.appex in Embed ExtensionKit Extensions */,
+			);
+			name = "Embed ExtensionKit Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -101,6 +162,24 @@
 		F0C100000000000000000007 /* ReminderTone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderTone.swift; sourceTree = "<group>"; };
 		F0C100000000000000000008 /* focous-reminder.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "focous-reminder.wav"; path = "Sounds/focous-reminder.wav"; sourceTree = "<group>"; };
 		F0C100000000000000000009 /* focous-urgent.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "focous-urgent.wav"; path = "Sounds/focous-urgent.wav"; sourceTree = "<group>"; };
+		F0C200000000000000000001 /* RecoveryPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryPlan.swift; sourceTree = "<group>"; };
+		F0C240000000000000000020 /* WidgetPlanStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPlanStore.swift; sourceTree = "<group>"; };
+		F0C210000000000000000002 /* ShieldConfiguration.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = ShieldConfiguration.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0C210000000000000000003 /* FocusShield.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusShield.swift; sourceTree = "<group>"; };
+		F0C210000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F0C210000000000000000005 /* ShieldConfiguration.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShieldConfiguration.entitlements; sourceTree = "<group>"; };
+		F0C220000000000000000002 /* ShieldAction.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = ShieldAction.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0C220000000000000000003 /* FocusShieldAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusShieldAction.swift; sourceTree = "<group>"; };
+		F0C220000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F0C220000000000000000005 /* ShieldAction.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShieldAction.entitlements; sourceTree = "<group>"; };
+		F0C230000000000000000002 /* UsageReport.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.extensionkit-extension; includeInIndex = 0; path = UsageReport.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0C230000000000000000003 /* FocusUsageReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusUsageReport.swift; sourceTree = "<group>"; };
+		F0C230000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F0C230000000000000000005 /* UsageReport.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = UsageReport.entitlements; sourceTree = "<group>"; };
+		F0C240000000000000000002 /* FocusWidget.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = FocusWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0C240000000000000000003 /* DailyFocusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyFocusWidget.swift; sourceTree = "<group>"; };
+		F0C240000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F0C240000000000000000005 /* FocusWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FocusWidget.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -151,6 +230,10 @@
 				331C8082294A63A400263BE5 /* RunnerTests */,
 				F0C000000000000000000014 /* ScreenTimeShared */,
 				F0C000000000000000000015 /* ScreenTimeMonitor */,
+				F0C210000000000000000006 /* ShieldConfiguration */,
+				F0C220000000000000000006 /* ShieldAction */,
+				F0C230000000000000000006 /* UsageReport */,
+				F0C240000000000000000006 /* FocusWidget */,
 			);
 			sourceTree = "<group>";
 		};
@@ -160,6 +243,10 @@
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 				F0C00000000000000000000A /* ScreenTimeMonitor.appex */,
+				F0C210000000000000000002 /* ShieldConfiguration.appex */,
+				F0C220000000000000000002 /* ShieldAction.appex */,
+				F0C230000000000000000002 /* UsageReport.appex */,
+				F0C240000000000000000002 /* FocusWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -187,6 +274,8 @@
 			isa = PBXGroup;
 			children = (
 				F0C000000000000000000001 /* ScreenTimeState.swift */,
+				F0C200000000000000000001 /* RecoveryPlan.swift */,
+				F0C240000000000000000020 /* WidgetPlanStore.swift */,
 				F0C100000000000000000007 /* ReminderTone.swift */,
 				F0C100000000000000000008 /* focous-reminder.wav */,
 				F0C100000000000000000009 /* focous-urgent.wav */,
@@ -203,6 +292,46 @@
 				F0C000000000000000000012 /* Monitor.xcconfig */,
 			);
 			path = ScreenTimeMonitor;
+			sourceTree = "<group>";
+		};
+		F0C210000000000000000006 /* ShieldConfiguration */ = {
+			isa = PBXGroup;
+			children = (
+				F0C210000000000000000003 /* FocusShield.swift */,
+				F0C210000000000000000004 /* Info.plist */,
+				F0C210000000000000000005 /* ShieldConfiguration.entitlements */,
+			);
+			path = ShieldConfiguration;
+			sourceTree = "<group>";
+		};
+		F0C220000000000000000006 /* ShieldAction */ = {
+			isa = PBXGroup;
+			children = (
+				F0C220000000000000000003 /* FocusShieldAction.swift */,
+				F0C220000000000000000004 /* Info.plist */,
+				F0C220000000000000000005 /* ShieldAction.entitlements */,
+			);
+			path = ShieldAction;
+			sourceTree = "<group>";
+		};
+		F0C230000000000000000006 /* UsageReport */ = {
+			isa = PBXGroup;
+			children = (
+				F0C230000000000000000003 /* FocusUsageReport.swift */,
+				F0C230000000000000000004 /* Info.plist */,
+				F0C230000000000000000005 /* UsageReport.entitlements */,
+			);
+			path = UsageReport;
+			sourceTree = "<group>";
+		};
+		F0C240000000000000000006 /* FocusWidget */ = {
+			isa = PBXGroup;
+			children = (
+				F0C240000000000000000003 /* DailyFocusWidget.swift */,
+				F0C240000000000000000004 /* Info.plist */,
+				F0C240000000000000000005 /* FocusWidget.entitlements */,
+			);
+			path = FocusWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -235,12 +364,17 @@
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				F0C00000000000000000000E /* Embed App Extensions */,
+				F0C200000000000000000004 /* Embed ExtensionKit Extensions */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				F0C000000000000000000018 /* ScreenTimeMonitor */,
+				F0C21000000000000000000B /* ShieldConfiguration */,
+				F0C22000000000000000000B /* ShieldAction */,
+				F0C23000000000000000000B /* UsageReport */,
+				F0C24000000000000000000B /* FocusWidget */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -265,6 +399,59 @@
 			name = ScreenTimeMonitor;
 			productName = ScreenTimeMonitor;
 			productReference = F0C00000000000000000000A /* ScreenTimeMonitor.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F0C210000000000000000001 /* ShieldConfiguration */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0C21000000000000000000C /* Build configuration list for ShieldConfiguration */;
+			buildPhases = (
+				F0C210000000000000000008 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = ShieldConfiguration;
+			productName = ShieldConfiguration;
+			productReference = F0C210000000000000000002 /* ShieldConfiguration.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F0C220000000000000000001 /* ShieldAction */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0C22000000000000000000C /* Build configuration list for ShieldAction */;
+			buildPhases = (
+				F0C220000000000000000008 /* Sources */,
+				F0C22000000000000000000D /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = ShieldAction;
+			productName = ShieldAction;
+			productReference = F0C220000000000000000002 /* ShieldAction.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F0C230000000000000000001 /* UsageReport */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0C23000000000000000000C /* Build configuration list for UsageReport */;
+			buildPhases = (
+				F0C230000000000000000008 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = UsageReport;
+			productName = UsageReport;
+			productReference = F0C230000000000000000002 /* UsageReport.appex */;
+			productType = "com.apple.product-type.extensionkit-extension";
+		};
+		F0C240000000000000000001 /* FocusWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F0C24000000000000000000C /* Build configuration list for FocusWidget */;
+			buildPhases = (
+				F0C240000000000000000008 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = FocusWidget;
+			productName = FocusWidget;
+			productReference = F0C240000000000000000002 /* FocusWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -306,6 +493,10 @@
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 				F0C00000000000000000000D /* ScreenTimeMonitor */,
+				F0C210000000000000000001 /* ShieldConfiguration */,
+				F0C220000000000000000001 /* ShieldAction */,
+				F0C230000000000000000001 /* UsageReport */,
+				F0C240000000000000000001 /* FocusWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -337,6 +528,14 @@
 			files = (
 				F0C100000000000000000005 /* focous-reminder.wav in Resources */,
 				F0C100000000000000000006 /* focous-urgent.wav in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0C22000000000000000000D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0C22000000000000000001A /* focous-reminder.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -393,6 +592,8 @@
 				F0C000000000000000000005 /* ScreenTimeController.swift in Sources */,
 				F0C000000000000000000007 /* ScreenTimeView.swift in Sources */,
 				F0C000000000000000000002 /* ScreenTimeState.swift in Sources */,
+				F0C200000000000000000002 /* RecoveryPlan.swift in Sources */,
+				F0C240000000000000000021 /* WidgetPlanStore.swift in Sources */,
 				F0C100000000000000000001 /* ReminderTone.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
@@ -405,7 +606,47 @@
 			files = (
 				F0C000000000000000000009 /* ActivityMonitorExtension.swift in Sources */,
 				F0C000000000000000000003 /* ScreenTimeState.swift in Sources */,
+				F0C200000000000000000003 /* RecoveryPlan.swift in Sources */,
 				F0C100000000000000000002 /* ReminderTone.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0C210000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0C210000000000000000007 /* FocusShield.swift in Sources */,
+				F0C210000000000000000014 /* ScreenTimeState.swift in Sources */,
+				F0C210000000000000000015 /* RecoveryPlan.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0C220000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0C220000000000000000007 /* FocusShieldAction.swift in Sources */,
+				F0C220000000000000000014 /* ScreenTimeState.swift in Sources */,
+				F0C220000000000000000015 /* RecoveryPlan.swift in Sources */,
+				F0C220000000000000000016 /* ReminderTone.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0C230000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0C230000000000000000007 /* FocusUsageReport.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F0C240000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0C240000000000000000007 /* DailyFocusWidget.swift in Sources */,
+				F0C240000000000000000014 /* RecoveryPlan.swift in Sources */,
+				F0C240000000000000000022 /* WidgetPlanStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -421,6 +662,26 @@
 			isa = PBXTargetDependency;
 			target = F0C00000000000000000000D /* ScreenTimeMonitor */;
 			targetProxy = F0C00000000000000000000C /* ScreenTimeMonitor target proxy */;
+		};
+		F0C21000000000000000000B /* ShieldConfiguration */ = {
+			isa = PBXTargetDependency;
+			target = F0C210000000000000000001 /* ShieldConfiguration */;
+			targetProxy = F0C21000000000000000000A /* ShieldConfiguration target proxy */;
+		};
+		F0C22000000000000000000B /* ShieldAction */ = {
+			isa = PBXTargetDependency;
+			target = F0C220000000000000000001 /* ShieldAction */;
+			targetProxy = F0C22000000000000000000A /* ShieldAction target proxy */;
+		};
+		F0C23000000000000000000B /* UsageReport */ = {
+			isa = PBXTargetDependency;
+			target = F0C230000000000000000001 /* UsageReport */;
+			targetProxy = F0C23000000000000000000A /* UsageReport target proxy */;
+		};
+		F0C24000000000000000000B /* FocusWidget */ = {
+			isa = PBXTargetDependency;
+			target = F0C240000000000000000001 /* FocusWidget */;
+			targetProxy = F0C24000000000000000000A /* FocusWidget target proxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -793,6 +1054,246 @@
 			};
 			name = Profile;
 		};
+		F0C21000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = ShieldConfiguration/ShieldConfiguration.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShieldConfiguration/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.ShieldConfiguration;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0C21000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = ShieldConfiguration/ShieldConfiguration.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShieldConfiguration/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.ShieldConfiguration;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		F0C210000000000000000020 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = ShieldConfiguration/ShieldConfiguration.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShieldConfiguration/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.ShieldConfiguration;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Profile;
+		};
+		F0C22000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = ShieldAction/ShieldAction.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShieldAction/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.ShieldAction;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0C22000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = ShieldAction/ShieldAction.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShieldAction/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.ShieldAction;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		F0C220000000000000000020 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = ShieldAction/ShieldAction.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = ShieldAction/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.ShieldAction;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Profile;
+		};
+		F0C23000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = UsageReport/UsageReport.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = UsageReport/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.UsageReport;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0C23000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = UsageReport/UsageReport.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = UsageReport/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.UsageReport;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		F0C230000000000000000020 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = UsageReport/UsageReport.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = UsageReport/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.UsageReport;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Profile;
+		};
+		F0C24000000000000000001E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = FocusWidget/FocusWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = FocusWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.FocusWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F0C24000000000000000001F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = FocusWidget/FocusWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = FocusWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.FocusWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		F0C240000000000000000020 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = FocusWidget/FocusWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = FocusWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				PRODUCT_BUNDLE_IDENTIFIER = com.focous.focous.FocusWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -832,6 +1333,46 @@
 				F0C000000000000000000019 /* Debug */,
 				F0C00000000000000000001A /* Release */,
 				F0C00000000000000000001B /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0C21000000000000000000C /* Build configuration list for ShieldConfiguration */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0C21000000000000000001E /* Debug */,
+				F0C21000000000000000001F /* Release */,
+				F0C210000000000000000020 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0C22000000000000000000C /* Build configuration list for ShieldAction */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0C22000000000000000001E /* Debug */,
+				F0C22000000000000000001F /* Release */,
+				F0C220000000000000000020 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0C23000000000000000000C /* Build configuration list for UsageReport */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0C23000000000000000001E /* Debug */,
+				F0C23000000000000000001F /* Release */,
+				F0C230000000000000000020 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F0C24000000000000000000C /* Build configuration list for FocusWidget */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F0C24000000000000000001E /* Debug */,
+				F0C24000000000000000001F /* Release */,
+				F0C240000000000000000020 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

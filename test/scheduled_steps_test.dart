@@ -39,7 +39,7 @@ void main() {
   );
 
   testWidgets(
-    'a scheduled quote starts the full timer and focused recovery restarts the right step',
+    'five-minute recovery keeps a running timer and restarts a stopped one',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(440, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -98,6 +98,16 @@ void main() {
         day: '2025-01-01',
       );
       saved = planned.copyWith(steps: [older, ...planned.steps]).encode();
+      pendingAction = 'focusStep:run';
+      await tester.pumpWidget(const FocousApp());
+      await tester.pumpAndSettle();
+      final running = Plan.decode(saved);
+      expect(running.session?.startMillis, planned.session?.startMillis);
+      expect(running.session?.endMillis, planned.session?.endMillis);
+      expect(running.focusHistory, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      saved = running.copyWith(session: null).encode();
       pendingAction = 'focusStep:run';
       await tester.pumpWidget(const FocousApp());
       await tester.pumpAndSettle();

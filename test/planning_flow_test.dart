@@ -44,8 +44,10 @@ void main() {
       find.widgetWithText(TextFormField, 'Next step'),
       'Write three opening lines',
     );
+    await tester.enterText(find.widgetWithText(TextFormField, 'Duration'), '1');
     await tester.tap(find.text('Save step'));
     await tester.pumpAndSettle();
+    expect(find.text('Start 1 minute'), findsOneWidget);
 
     await tester.tap(find.text('Week'));
     await tester.pumpAndSettle();
@@ -54,7 +56,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(Plan.decode(saved).steps.single.done, isTrue);
-    expect(find.text('1 of 1 steps done'), findsOneWidget);
+    expect(find.text('1 of 1 step done'), findsOneWidget);
+    await tester.tap(find.byTooltip('Step options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mark incomplete'), findsOneWidget);
+    expect(find.text('Make it smaller'), findsNothing);
+    expect(find.text('Move to another day'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

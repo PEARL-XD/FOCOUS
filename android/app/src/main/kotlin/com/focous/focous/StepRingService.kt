@@ -7,6 +7,8 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.VibrationEffect
@@ -16,6 +18,17 @@ import android.os.VibratorManager
 class StepRingService : Service() {
     private val active = linkedMapOf<String, StepEvent>()
     private var player: MediaPlayer? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val checkControls = object : Runnable {
+        override fun run() {
+            val current = active.values.firstOrNull() ?: return
+            if (!StepAlarms.controlsEnabled(this@StepRingService)) return stopWithFallback()
+            // A reminder can fire while the screen is off. The popup checks
+            // keyguard state and ignores repeats of an already visible prompt.
+            StepPopup.show(this@StepRingService, current, ringing = true)
+            handler.postDelayed(this, 2000)
+        }
+    }
     private val vibrator: Vibrator by lazy {
         if (Build.VERSION.SDK_INT >= 31) {
             getSystemService(VibratorManager::class.java).defaultVibrator
@@ -34,25 +47,51 @@ class StepRingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val event = intent?.getStringExtra("stepId")?.let { StepAlarms.event(this, it) }
-        if (event == null || !event.hard) {
+        if (event == null || !event.hard || intent.getLongExtra("at", -1L) != event.at) {
             if (active.isEmpty()) stopSelf()
             return START_NOT_STICKY
         }
         active[event.id] = event
         present()
-        if (player == null) startSound()
         return START_NOT_STICKY
     }
 
     private fun present() {
         val current = active.values.first()
-        val note = StepAlarms.notification(this, current, StepPhase.FINAL, ringing = true)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(notificationId, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(notificationId, note)
+        // Access can change between the broadcast and the service starting.
+        if (!StepAlarms.controlsEnabled(this)) return stopWithFallback()
+        try {
+            val note = StepAlarms.notification(this, current, StepPhase.FINAL, ringing = true)
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(notificationId, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(notificationId, note)
+            }
+        } catch (_: RuntimeException) {
+            return stopWithFallback()
         }
         StepPopup.show(this, current, ringing = true)
+        if (player == null) startSound()
+        handler.removeCallbacks(checkControls)
+        handler.postDelayed(checkControls, 2000)
+    }
+
+    private fun stopWithFallback() {
+        handler.removeCallbacks(checkControls)
+        silence()
+        val pending = active.values.toList()
+        active.clear()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        for (event in pending) {
+            StepPopup.hide(event.id)
+            StepAlarms.fallback(this, event)
+        }
+    }
+
+    internal fun dismissIfCurrent(id: String, at: Long) {
+        val current = active.values.firstOrNull() ?: return
+        if (current.id == id && current.at == at) StepAlarms.clear(this, id)
     }
 
     internal fun stopStep(id: String) {
@@ -100,6 +139,7 @@ class StepRingService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(checkControls)
         for (id in active.keys) StepPopup.hide(id)
         silence()
         instance = null

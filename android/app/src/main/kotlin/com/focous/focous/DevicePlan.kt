@@ -4,9 +4,11 @@ import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -14,18 +16,82 @@ import java.util.Calendar
 import java.util.Locale
 
 internal data class FocusStep(val id: String, val title: String, val started: Boolean)
+internal data class EarnedTime(val app: String, val until: Long)
+internal enum class ProtectionCoverage { OFF, PARTIAL, FULL }
 
 internal class DevicePlan(private val context: Context) {
-    private val prefs = context.getSharedPreferences("focous_plan", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(storageName, Context.MODE_PRIVATE)
 
     fun encoded(): String? = prefs.getString("plan", null)
 
     fun data(): JSONObject = encoded()?.let { runCatching { JSONObject(it) }.getOrNull() }
         ?: JSONObject()
 
-    fun save(encoded: String) {
-        JSONObject(encoded)
-        check(prefs.edit().putString("plan", encoded).commit()) { "Plan storage failed." }
+    val syncPending: Boolean get() = prefs.contains(syncKey)
+
+    // Commit the plan with a retry marker. Service failures after this point
+    // must never tell Flutter to roll back a durable plan.
+    fun save(encoded: String, transaction: SharedPreferences.Editor? = null) {
+        val edit = transaction ?: prefs.edit()
+        val current = JSONObject(encoded)
+        val previous = data()
+        val retry = syncPending
+        if (!retry) edit.putString(syncKey, previous.toString())
+        check(edit.putString("plan", encoded).commit()) { "Plan storage failed." }
+        reconcile(previous, current, retry)
+    }
+
+    fun retrySync() {
+        if (!syncPending) return
+        val current = data()
+        reconcile(current, current, true)
+    }
+
+    fun maintainSchedule(work: () -> Unit) {
+        try {
+            work()
+        } catch (error: Exception) {
+            if (!syncPending) prefs.edit().putString(syncKey, encoded() ?: "{}").apply()
+            Log.w("DevicePlan", "Schedule restoration needs retry", error)
+        }
+    }
+
+    fun restoreSchedules(includeCalendar: Boolean = false) {
+        val current = data()
+        maintainSchedule { StepAlarms.restore(context, current) }
+        maintainSchedule { FocousAlarm.scheduleTimer(context, current) }
+        if (includeCalendar) {
+            maintainSchedule { FocousAlarm.scheduleWeekly(context, current) }
+            maintainSchedule { FocousAlarm.scheduleWallpaper(context, current) }
+        }
+    }
+
+    private fun reconcile(previous: JSONObject, current: JSONObject, retry: Boolean) {
+        var failed = false
+        fun attempt(name: String, work: () -> Unit) {
+            try {
+                work()
+            } catch (error: Exception) {
+                failed = true
+                Log.w("DevicePlan", "Saved plan, retrying $name on next sync", error)
+            }
+        }
+        if (retry) attempt("old reminders") {
+            val baseline = JSONObject(prefs.getString(syncKey, null) ?: "{}")
+            StepAlarms.update(context, baseline, current)
+        }
+        attempt("scheduled reminders") {
+            if (previous !== current) StepAlarms.update(context, previous, current)
+            if (retry) StepAlarms.restore(context, current)
+        }
+        attempt("timer and calendar") { FocousAlarm.updateChanged(context, previous, current, retry) }
+        attempt("widget") { DailyFocusWidget.refresh(context, current) }
+        attempt("app protection") { updateMonitor() }
+        attempt("quiet focus") {
+            if (retry) QuietFocus.sync(context, current)
+            else QuietFocus.updateIfChanged(context, previous, current)
+        }
+        if (!failed) prefs.edit().remove(syncKey).apply()
     }
 
     fun rules(plan: JSONObject, now: Calendar = Calendar.getInstance()) =
@@ -41,8 +107,15 @@ internal class DevicePlan(private val context: Context) {
             .toSet()
     }
 
-    fun focusStep(plan: JSONObject, now: Calendar = Calendar.getInstance()): FocusStep? {
-        val steps = unfinished(plan)
+    fun focusStep(plan: JSONObject, now: Calendar = Calendar.getInstance(), currentRules: ProtectionRules? = null): FocusStep? {
+        val pause = plan.optLong("pauseAtMillis")
+        if (plan.optBoolean("protect") && (pause <= 0 || pause > now.timeInMillis) && plan.optJSONObject("taskLock") != null) {
+            (currentRules ?: rules(plan, now)).lockedStep?.let { return it }
+        }
+        return selectStep(plan, now, unfinished(plan)) ?: selectStep(plan, now, unfinished(plan, true))
+    }
+
+    private fun selectStep(plan: JSONObject, now: Calendar, steps: List<JSONObject>): FocusStep? {
         val today = todayKey(now)
         val minute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         val due = steps.filter { step ->
@@ -60,10 +133,23 @@ internal class DevicePlan(private val context: Context) {
         return FocusStep(selected.optString("id"), selected.optString("title"), selected.optBoolean("started"))
     }
 
+    // The widget and Opening Pause can offer an early start without making the
+    // step due for ordinary reminders.
+    fun upcomingToday(plan: JSONObject, today: String): FocusStep? {
+        fun earliest(other: Boolean) = unfinished(plan, other).filter { it.optString("day") == today }
+            .minByOrNull { it.optInt("startMinute", -1) }
+            ?.let { FocusStep(it.optString("id"), it.optString("title"), it.optBoolean("started")) }
+        return earliest(false) ?: earliest(true)
+    }
+
     fun nextFocusTime(plan: JSONObject, now: Calendar): Long? {
-        if (focusStep(plan, now) != null) return null
+        if (focusStep(plan, now) != null) {
+            return plan.optLong("pauseAtMillis").takeIf {
+                plan.optBoolean("protect") && plan.optJSONObject("taskLock") != null && it > now.timeInMillis
+            }
+        }
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = now.timeZone }
-        return unfinished(plan).mapNotNull { step ->
+        return (unfinished(plan) + unfinished(plan, true)).mapNotNull { step ->
             val minute = step.optInt("startMinute", 0).coerceIn(0, 1439)
             val time = String.format(Locale.US, "%02d:%02d", minute / 60, minute % 60)
             val date = runCatching { format.parse("${step.optString("day")} $time") }.getOrNull()
@@ -71,16 +157,34 @@ internal class DevicePlan(private val context: Context) {
         }.minOrNull()
     }
 
-    private fun unfinished(plan: JSONObject): List<JSONObject> = entries(plan.optJSONArray("steps"))
+    private fun unfinished(plan: JSONObject, other: Boolean = false): List<JSONObject> =
+        entries(plan.optJSONArray(if (other) "otherGoalSteps" else "steps"))
         .filter { !it.optBoolean("done") && it.optString("id").isNotBlank() &&
             it.optString("title").isNotBlank() && it.optString("day").isNotBlank() }
 
-    fun pending(plan: JSONObject): Int {
-        val today = todayKey()
-        return entries(plan.optJSONArray("steps")).count {
+    fun pending(plan: JSONObject, today: String = todayKey()): Int {
+        return activeSteps(plan).count {
             !it.optBoolean("done") && it.optString("day").let { day -> day.isNotBlank() && day <= today }
         }
     }
+
+    fun canEarnTime(plan: JSONObject, today: String): Boolean =
+        prefs.getString("earnedDay", null) != today && pending(plan, today) == 0 &&
+            activeSteps(plan).any {
+                it.optString("day") == today && it.optBoolean("done")
+            }
+
+    fun earnedTime(today: String): EarnedTime? =
+        if (prefs.getString("earnedDay", null) == today) {
+            prefs.getString("earnedApp", null)?.let { EarnedTime(it, prefs.getLong("earnedUntil", 0L)) }
+        } else null
+
+    fun redeemTime(app: String, today: String, now: Long): Boolean =
+        canEarnTime(data(), today) && prefs.edit()
+            .putString("earnedDay", today)
+            .putString("earnedApp", app)
+            .putLong("earnedUntil", now + 5 * 60_000L)
+            .commit()
 
     fun usageEnabled(): Boolean {
         val ops = context.getSystemService(AppOpsManager::class.java)
@@ -98,16 +202,25 @@ internal class DevicePlan(private val context: Context) {
     fun notificationsEnabled(): Boolean = context.getSystemService(NotificationManager::class.java)
         .areNotificationsEnabled()
 
-    fun canMonitor(plan: JSONObject, rules: ProtectionRules, now: Long = System.currentTimeMillis()): Boolean {
+    fun coverage(
+        plan: JSONObject, rules: ProtectionRules, now: Long = System.currentTimeMillis(),
+        usage: Boolean = usageEnabled(), overlay: Boolean = overlayEnabled(),
+        reminders: Boolean = rules.hasReminder && Notes.focusRemindersEnabled(context),
+    ): ProtectionCoverage {
         val deadline = plan.optLong("pauseAtMillis")
-        return plan.optBoolean("protect") && (deadline <= 0 || now < deadline) && usageEnabled() &&
-            ((rules.hasHard && overlayEnabled()) || (rules.hasReminder && notificationsEnabled()))
+        if (!plan.optBoolean("protect") || (deadline > 0 && now >= deadline) || !usage) {
+            return ProtectionCoverage.OFF
+        }
+        // Keep working rules in force when access for the other mode is revoked.
+        if (!(rules.hasHard && overlay) && !(rules.hasReminder && reminders)) return ProtectionCoverage.OFF
+        if ((rules.hasHard && !overlay) || (rules.hasReminder && !reminders)) return ProtectionCoverage.PARTIAL
+        return ProtectionCoverage.FULL
     }
 
     fun updateMonitor() {
         val config = data()
         val service = Intent(context, FocusMonitor::class.java)
-        if (!canMonitor(config, rules(config))) {
+        if (coverage(config, rules(config)) == ProtectionCoverage.OFF) {
             context.stopService(service)
         } else if (!FocusMonitor.running) {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service)
@@ -118,6 +231,8 @@ internal class DevicePlan(private val context: Context) {
     fun wallpaperEnabled(plan: JSONObject) = plan.optInt("wallpaperFrequency") > 0
 
     companion object {
+        const val storageName = "focous_plan"
+        private const val syncKey = "pendingPlanSync"
         const val actionExtra = "focous.action"
         private val protectedPackages = setOf(
             "android", "com.android.systemui", "com.android.settings", "com.android.phone",
@@ -127,6 +242,9 @@ internal class DevicePlan(private val context: Context) {
 
         fun entries(array: JSONArray?): List<JSONObject> =
             if (array == null) emptyList() else (0 until array.length()).mapNotNull(array::optJSONObject)
+
+        fun activeSteps(plan: JSONObject): List<JSONObject> =
+            entries(plan.optJSONArray("steps")) + entries(plan.optJSONArray("otherGoalSteps"))
 
         fun todayKey(now: Calendar = Calendar.getInstance()): String =
             SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = now.timeZone }.format(now.time)
