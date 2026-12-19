@@ -136,7 +136,7 @@ import os
           ]
           if #available(iOS 26.0, *) {
             device["systemAlarmsAvailable"] = true
-            device["systemAlarmsAuthorized"] = refreshAlarmAuthorization()
+            device["systemAlarmsAuthorized"] = self.refreshAlarmAuthorization()
           }
           if #available(iOS 16.0, *) {
             device["quietAvailable"] = true
@@ -291,7 +291,7 @@ import os
       let manager = AlarmManager.shared
       if manager.authorizationState == .denied {
         if let url = URL(string: UIApplication.openSettingsURLString) {
-          UIApplication.shared.open(url)
+          _ = await UIApplication.shared.open(url)
         }
         result(nil)
         return
@@ -522,13 +522,18 @@ import os
     _ steps: [String: ScheduledStep], plan: [String: Any], phases: [Int], covered: [String: String]
   ) async -> Bool {
     let now = Date()
-    let upcoming = steps.values.flatMap { step in
-      phases.map { phase in (step: step, phase: phase, date: step.time.addingTimeInterval(Double(phase * 60))) }
-    }.filter { entry in
-      entry.date > now && !(entry.phase == 15 && entry.step.hard &&
-        covered[entry.step.id] == alarmFingerprint(entry.step))
-    }.sorted {
-      $0.date == $1.date ? $0.step.id < $1.step.id : $0.date < $1.date
+    var upcoming: [(step: ScheduledStep, phase: Int, date: Date)] = []
+    for step in steps.values {
+      for phase in phases {
+        let date = step.time.addingTimeInterval(Double(phase * 60))
+        guard date > now else { continue }
+        if phase == 15, step.hard, covered[step.id] == alarmFingerprint(step) { continue }
+        upcoming.append((step: step, phase: phase, date: date))
+      }
+    }
+    upcoming.sort { first, second in
+      if first.date == second.date { return first.step.id < second.step.id }
+      return first.date < second.date
     }
     // Keep slots free for the timer and weekly check-ins.
     let capacity = Self.stepNoticeCapacity
