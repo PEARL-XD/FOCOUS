@@ -1274,7 +1274,7 @@
 			};
 			name = Release;
 		};
-		F0C240000000000000000020 /* Profile */ = {
+		F0C240000000000000000023 /* Profile */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = F0C000000000000000000012 /* Monitor.xcconfig */;
 			buildSettings = {
@@ -1372,7 +1372,7 @@
 			buildConfigurations = (
 				F0C24000000000000000001E /* Debug */,
 				F0C24000000000000000001F /* Release */,
-				F0C240000000000000000020 /* Profile */,
+				F0C240000000000000000023 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
