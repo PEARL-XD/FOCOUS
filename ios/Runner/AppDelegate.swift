@@ -207,7 +207,7 @@ import os
       switch call.arguments as? String {
       case "systemAlarms": requestAlarmPermission(result)
       case "notificationSettings":
-        if #available(iOS 15.4, *) {
+        if #available(iOS 16.0, *) {
           openSettings(UIApplication.openNotificationSettingsURLString, result: result)
         } else {
           openSettings(UIApplication.openSettingsURLString, result: result)
