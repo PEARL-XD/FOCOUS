@@ -91,7 +91,7 @@ private struct DailyFocusProvider: TimelineProvider {
                            quote: done ? "You followed through." : (plan ?? RecoveryPlan()).wallpaperQuote(at: date, fallback: quotes),
                            progress: "\(summary.complete) done · \(summary.pending) left", theme: plan?.wallpaperTheme,
                            stepID: next?.id, completionNeedsApp: next.flatMap { step in
-                             plan.map { WidgetPlanStore.completionNeedsApp(step, in: $0) }
+                             plan.map { WidgetPlanStore.completionNeedsApp(step, in: $0, at: date) }
                            } ?? false)
   }
 }

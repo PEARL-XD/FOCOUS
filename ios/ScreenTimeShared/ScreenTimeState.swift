@@ -126,7 +126,18 @@ enum ScreenTimeShield {
   case task(RecoveryPlan.Step)
   case focusBlock(String)
   case dailyLimit
-  case openingPause
+  case sharedBudget(String)
+  case openingPause(RecoveryPlan.Step)
+
+  var status: String {
+    switch self {
+    case .task: return "Task lock"
+    case .focusBlock(let name): return "\(name) is active"
+    case .dailyLimit: return "Daily limit reached"
+    case .sharedBudget(let name): return "\(name) budget reached"
+    case .openingPause: return "Opening pause"
+    }
+  }
 }
 
 private struct UsageProgress: Codable, Equatable {
@@ -207,7 +218,13 @@ struct ScreenTimeState: Codable, Equatable {
   }
 
   func limitReached(for id: UUID) -> Bool {
-    reached.contains(id) || settings.budgets.contains { $0.apps.contains(id) && reached.contains($0.id) }
+    limitShield(for: id) != nil
+  }
+
+  func limitShield(for id: UUID) -> ScreenTimeShield? {
+    if reached.contains(id) { return .dailyLimit }
+    let budget = settings.budgets.first { $0.apps.contains(id) && reached.contains($0.id) }
+    return budget.map { .sharedBudget($0.name) }
   }
 
   func knownUsage(for rule: ScreenTimeRule, at now: Date) -> Int? {
@@ -285,7 +302,8 @@ struct ScreenTimeState: Codable, Equatable {
 
   func shieldedApps(at now: Date) -> Set<ApplicationToken> {
     guard enabled, pauseAt.map({ $0 > now }) ?? true else { return [] }
-    let plan = earnedBreak != nil || taskLockApps?.isEmpty == false ? ScreenTimeStorage.plan() : nil
+    let needsPlan = earnedBreak != nil || taskLockApps?.isEmpty == false || rules.contains { $0.openingPause == true }
+    let plan = needsPlan ? ScreenTimeStorage.plan() : nil
     return Set(rules.filter { shield(for: $0, plan: plan, at: now) != nil }.map(\.application))
   }
 
@@ -293,14 +311,14 @@ struct ScreenTimeState: Codable, Equatable {
     guard enabled, pauseAt.map({ $0 > now }) ?? true else { return nil }
     if let task = taskStep(for: rule.id, plan: plan) { return .task(task) }
     if let block = blockName(for: rule.id, at: now) { return .focusBlock(block) }
-    if limitReached(for: rule.id), rule.effectiveMode(defaultMode) == .hard {
+    if rule.effectiveMode(defaultMode) == .hard, let limit = limitShield(for: rule.id) {
       if let reward = earnedBreak, reward.ruleID == rule.id, reward.until > now,
          plan?.completedWork(at: now) == true { return nil }
-      return .dailyLimit
+      return limit
     }
-    guard rule.openingPause == true else { return nil }
+    guard rule.openingPause == true, let step = plan?.openingStep(at: now) else { return nil }
     if let pass = openingPass, pass.ruleID == rule.id, pass.until > now { return nil }
-    return .openingPause
+    return .openingPause(step)
   }
 
   mutating func record(_ event: DeviceActivityEvent.Name, at now: Date = Date()) -> ScreenTimeNudge? {

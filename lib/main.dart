@@ -39,6 +39,7 @@ class _FocousHomeState extends State<FocousHome>
   final _device = FocousDevice();
   Plan _plan = const Plan();
   DeviceStatus _status = const DeviceStatus();
+  bool _changingScreenTimeProtection = false;
   Future<void> _writes = Future.value();
   bool _loading = true;
   bool _loadFailed = false;
@@ -105,7 +106,7 @@ class _FocousHomeState extends State<FocousHome>
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       _carryOnNewDay();
       if (_plan.session != null) _updateTimer(live: true);
-      final focusPage = _android && _tab == 2;
+      final focusPage = _tab == 2;
       final wallpaperPage = _tab == 3;
       if (focusPage || wallpaperPage || _tab == 0) {
         final now = DateTime.now();
@@ -116,7 +117,9 @@ class _FocousHomeState extends State<FocousHome>
             (!_android &&
                 _status.screenTime.pauseAtMillis >
                     now.millisecondsSinceEpoch) ||
-            (focusPage && (_plan.quickFocus?.isActive(now) ?? false));
+            (_android &&
+                focusPage &&
+                (_plan.quickFocus?.isActive(now) ?? false));
         final tick =
             now.millisecondsSinceEpoch ~/ (countingDown ? 1000 : 60000);
         if (tick != _protectionTick) setState(() => _protectionTick = tick);
@@ -217,9 +220,15 @@ class _FocousHomeState extends State<FocousHome>
     }
   }
 
-  Future<void> _openScreenTime({bool showUsage = false}) async {
+  Future<void> _openScreenTime({
+    bool showUsage = false,
+    bool showAdvanced = false,
+  }) async {
     try {
-      final savedLimit = await _device.openScreenTime(showUsage: showUsage);
+      final savedLimit = await _device.openScreenTime(
+        showUsage: showUsage,
+        showAdvanced: showAdvanced,
+      );
       if (!mounted) return;
       if (savedLimit && _tutorialStage == TutorialStage.appLimit) {
         await _update(
@@ -1293,7 +1302,7 @@ class _FocousHomeState extends State<FocousHome>
         _plan.lockedStep == null &&
         (!_status.screenTime.authorized ||
             _status.screenTime.taskAppCount == 0)) {
-      await _openScreenTime();
+      await _openScreenTime(showAdvanced: _status.screenTime.limitCount > 0);
       if (!mounted ||
           !_status.screenTime.authorized ||
           _status.screenTime.taskAppCount == 0) {
@@ -1321,7 +1330,7 @@ class _FocousHomeState extends State<FocousHome>
         lock != null &&
         (!_status.screenTime.authorized ||
             _status.screenTime.taskAppCount == 0)) {
-      await _openScreenTime();
+      await _openScreenTime(showAdvanced: _status.screenTime.limitCount > 0);
       if (!mounted ||
           !_status.screenTime.authorized ||
           _status.screenTime.taskAppCount == 0) {
@@ -1422,6 +1431,19 @@ class _FocousHomeState extends State<FocousHome>
   }
 
   Future<void> _toggleProtection() async {
+    if (!_android) {
+      if (_changingScreenTimeProtection) return;
+      setState(() => _changingScreenTimeProtection = true);
+      try {
+        await _device.toggleScreenTimeProtection();
+        if (mounted) await _refresh();
+      } on PlatformException catch (error) {
+        if (mounted) _notice(error.message ?? 'Could not change protection.');
+      } finally {
+        if (mounted) setState(() => _changingScreenTimeProtection = false);
+      }
+      return;
+    }
     final now = DateTime.now();
     if (!_plan.protectingAt(now) || _plan.pauseAtMillis != null) {
       await _update(
@@ -1582,6 +1604,8 @@ class _FocousHomeState extends State<FocousHome>
         onAddApp: _addLimit,
         onEditApp: _editLimit,
         onOpenScreenTime: _openScreenTime,
+        onOpenAdvancedProtection: () => _openScreenTime(showAdvanced: true),
+        changingScreenTimeProtection: _changingScreenTimeProtection,
         onStats: _showProtectionStats,
         onRefresh: _refresh,
         highlightAddApp: tutorial == TutorialStage.appLimit,
@@ -1593,6 +1617,7 @@ class _FocousHomeState extends State<FocousHome>
         onUpdate: _update,
         onPermission: _permission,
         onWallpaper: _wallpaper,
+        onOpenAdvancedProtection: () => _openScreenTime(showAdvanced: true),
         onSetup: () async {
           if (await _confirmRuleChange() && mounted) {
             setState(() => _setupOpen = true);

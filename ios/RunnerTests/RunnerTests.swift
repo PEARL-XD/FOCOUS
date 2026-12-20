@@ -3,6 +3,50 @@ import DeviceActivity
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testOpeningPauseOnlyOffersUnfinishedStepsForTodayOrEarlier() throws {
+    let now = Date()
+    let today = RecoveryPlan.dayKey(now)
+    let tomorrow = RecoveryPlan.dayKey(
+      try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: now))
+    )
+    let done = #"{"id":"done","title":"Read","day":"\#(today)","done":true}"#
+    let future = #"{"id":"future","title":"Run","day":"\#(tomorrow)","started":true}"#
+    let laterToday = #"{"id":"later","title":"Write","day":"\#(today)","startMinute":1439}"#
+
+    func plan(with extra: String = "") throws -> RecoveryPlan {
+      let json = #"{"steps":[\#(done),\#(future)\#(extra)]}"#
+      return try JSONDecoder().decode(RecoveryPlan.self, from: Data(json.utf8))
+    }
+
+    XCTAssertNil(RecoveryPlan().openingStep(at: now))
+    XCTAssertNil(try plan().openingStep(at: now))
+    XCTAssertEqual(try plan(with: ",\(laterToday)").openingStep(at: now)?.id, "later")
+  }
+
+  @MainActor
+  func testStepReminderScheduleUsesThreeFifteenMinuteCheckpoints() {
+    XCTAssertEqual(AppDelegate.stepReminderPhases, [-15, 0, 15])
+  }
+
+  @available(iOS 16.0, *)
+  func testSharedBudgetHasItsOwnShieldReason() {
+    let instagram = UUID()
+    let snapchat = UUID()
+    let unprotected = UUID()
+    let budget = ScreenTimeBudget(name: "Social", minutes: 60, apps: [instagram, snapchat])
+    var state = ScreenTimeState()
+    state.settings.budgets = [budget]
+
+    XCTAssertNil(state.limitShield(for: instagram))
+    state.reached.insert(budget.id)
+    XCTAssertEqual(state.limitShield(for: instagram)?.status, "Social budget reached")
+    XCTAssertEqual(state.limitShield(for: snapchat)?.status, "Social budget reached")
+    XCTAssertNil(state.limitShield(for: unprotected))
+
+    state.reached.insert(instagram)
+    XCTAssertEqual(state.limitShield(for: instagram)?.status, "Daily limit reached")
+  }
+
   @MainActor
   func testReminderInboxSurvivesLegacyUpgradeAndDrainsOnce() async throws {
     let suite = "focous.runner-tests.\(UUID())"

@@ -11,18 +11,30 @@ final class ScreenTimeController {
     let authorized: Bool
     let running: Bool
 
+    var hasHardRules: Bool {
+      state.rules.contains { $0.effectiveMode(state.defaultMode) == .hard || $0.openingPause == true } ||
+        !state.settings.blocks.isEmpty || state.quickFocus != nil || state.taskLockApps?.isEmpty == false
+    }
+
     var platformValues: [String: Any] {
-      [
+      let now = Date()
+      let plan = running ? ScreenTimeStorage.plan() : nil
+      let shields = running ? state.rules.compactMap { state.shield(for: $0, plan: plan, at: now) } : []
+      let openingPauses = shields.filter { reason in
+        if case .openingPause = reason { return true }
+        return false
+      }.count
+      return [
         "available": true,
         "authorized": authorized,
         "running": running,
-        "hasHardRules": state.rules.contains { $0.effectiveMode(state.defaultMode) == .hard || $0.openingPause == true } ||
-          !state.settings.blocks.isEmpty || state.quickFocus != nil || state.taskLockApps?.isEmpty == false,
+        "hasHardRules": hasHardRules,
         "limitCount": state.rules.count,
         "taskAppCount": state.taskLockApps?.count ?? 0,
         "pauseAtMillis": state.pauseAt.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0,
         "taskChangeDelay": running ? state.settings.pauseDelay : 0,
-        "shieldedCount": running ? state.shieldedApps(at: Date()).count : 0,
+        "shieldedCount": shields.count,
+        "openingPauseCount": openingPauses,
       ]
     }
   }
@@ -127,6 +139,14 @@ final class ScreenTimeController {
     return try change { state in
       if let index = state.rules.firstIndex(where: { $0.id == rule.id }) {
         state.rules[index] = rule
+      }
+    }
+  }
+
+  func setOpeningPause(_ enabled: Bool, for id: UUID) throws -> Snapshot {
+    try change { state in
+      if let index = state.rules.firstIndex(where: { $0.id == id }) {
+        state.rules[index].openingPause = enabled
       }
     }
   }
@@ -405,6 +425,7 @@ final class ScreenTimeController {
     }
     for budget in budgets {
       let applications = Set(budget.apps.compactMap { tokens[$0] })
+      guard !applications.isEmpty else { continue }
       for minutes in Set([budget.minutes, budget.weekendMinutes ?? budget.minutes]) {
         events[state.limitEvent(for: budget.id, minutes: minutes)] = event(applications, minutes: minutes)
       }

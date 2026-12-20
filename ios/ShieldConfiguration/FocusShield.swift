@@ -9,36 +9,49 @@ final class FocusShield: ShieldConfigurationDataSource {
     var state = try? ScreenTimeStorage.read()
     state?.advance(to: now)
     let rule = state?.rules.first { $0.application == application.token }
-    let reason = rule.flatMap { state?.shield(for: $0, plan: plan, at: now) }
-    let next = state?.nextStep(for: plan, at: now) ?? plan?.next(at: now)
-    if case .openingPause? = reason {
-      let candidate = next ?? plan?.upcomingToday(at: now)
-      let prompt = candidate.map { step in
-        step.started == true ? "Try 5 more minutes on \(step.title)." : "Your next step is \(step.title)."
-      } ?? "Take a moment to choose what matters now."
+    guard let rule, let state, let reason = state.shield(for: rule, plan: plan, at: now) else {
+      // iOS may ask for a shield while the settings are changing.
+      return screen(title: "Refreshing protection", message: "Continue to apply the current rules.",
+                    primary: "Continue", secondary: nil)
+    }
+    let next = state.nextStep(for: plan, at: now)
+    if case .openingPause(let step) = reason {
+      let prompt = step.started == true
+        ? "Try 5 more minutes on \(step.title)." : "Your next step is \(step.title)."
       return screen(
         title: "Pause before opening",
         message: startInstructions(for: prompt),
-        primary: candidate == nil ? "Choose a next step" : "Start my next step",
+        primary: "Start my next step",
         secondary: "Use the app for 2 minutes"
       )
     }
-    let task: RecoveryPlan.Step?
-    if case .task(let step)? = reason { task = step } else { task = nil }
-    let block: String?
-    if case .focusBlock(let name)? = reason { block = name } else { block = nil }
-    let bonus = rule.map { state?.canRedeem(for: $0.id, plan: plan, at: now) == true } ?? false
+    let bonus = state.canRedeem(for: rule.id, plan: plan, at: now)
     let pending = (plan?.todaySummary(at: now).pending ?? 0) > 0
-    let title = task != nil ? "Finish the task first" : block.map { "\($0) is active" } ?? "Time’s up."
-    var message = "Your limit is here for a reason. Keep it."
-    if task != nil {
+    let title: String
+    var message: String
+    switch reason {
+    case .task:
+      title = "Finish the task first"
       message = "Mark the selected step done to lift this lock."
-    } else if bonus {
-      message = "Today’s work is done. You earned one five-minute break."
-    } else if pending {
-      message = "Your work is still unfinished, and you’re back here. Close this and take the next step."
+    case .focusBlock:
+      title = reason.status
+      message = "This app is blocked until the focus block ends."
+    case .dailyLimit:
+      title = "Time’s up."
+      message = "You reached this app’s daily Screen Time limit."
+    case .sharedBudget(let name):
+      title = "Shared limit reached"
+      message = "The apps in \(name) used their shared time for today."
+    case .openingPause:
+      title = reason.status
+      message = "Your daily limit still applies."
     }
-    if let prompt = rule?.personalPrompt, !bonus { message += "\n\n" + prompt }
+    if bonus {
+      message = "Today’s work is done. You earned one five-minute break."
+    } else if pending, next != nil {
+      message += "\n\nYour work is still unfinished. Take the next step."
+    }
+    if let prompt = rule.personalPrompt, !bonus { message += "\n\n" + prompt }
     if let next, !bonus { message = startInstructions(for: "\(message)\n\nNext: \(next.title)") }
 
     let start = next == nil ? "Close app" : next?.started == true ? "Try 5 more minutes" : "Start 5 minutes"

@@ -319,6 +319,7 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
       ? StepReminder.off
       : (widget.step?.reminder ?? StepReminder.off);
   late DeviceStatus _status = widget.status;
+  bool _saving = false;
   late final _text = TextEditingController(
     text: widget.smaller ? '' : (widget.step?.title ?? ''),
   );
@@ -417,18 +418,55 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
       ? calendarDay(_day, 8 - _day.weekday)
       : _day;
 
-  void _save() {
-    if (!_form.currentState!.validate()) return;
-    Navigator.pop<StepDraft>(context, (
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    final minute = _minute;
+    final day = _firstOccurrence;
+    final reminder = minute == null ? StepReminder.off : _reminder;
+    final draft = (
       title: _text.text.trim(),
-      day: _firstOccurrence,
-      startMinute: _minute,
+      day: day,
+      startMinute: minute,
       durationMinutes: int.parse(_minutes.text),
-      reminder: _minute == null ? StepReminder.off : _reminder,
+      reminder: reminder,
       repeat: _repeat,
       repeatUntil: _repeatUntil,
       trackHabit: _repeat != StepRepeat.once && _trackHabit,
-    ));
+    );
+    if (!widget.android && minute != null && reminder != StepReminder.off) {
+      final starts = DateTime(
+        day.year,
+        day.month,
+        day.day,
+        minute ~/ 60,
+        minute % 60,
+      );
+      if ((_repeat != StepRepeat.once ||
+              starts
+                  .add(const Duration(minutes: 15))
+                  .isAfter(DateTime.now())) &&
+          (!_status.notifications ||
+              (reminder == StepReminder.hard &&
+                  !_status.systemAlarmsAuthorized))) {
+        setState(() => _saving = true);
+        await _openPermission(
+          reminder == StepReminder.hard
+              ? 'prepareHardReminder'
+              : 'prepareStepReminder',
+        );
+        if (!mounted) return;
+        if (!_status.notifications) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Allow FOCOUS notifications in iPhone Settings to receive step alerts.',
+              ),
+            ),
+          );
+        }
+      }
+    }
+    Navigator.pop<StepDraft>(context, draft);
   }
 
   Future<void> _pickRepeatUntil() async {
@@ -641,20 +679,25 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
                                 ? 'Pings 10 minutes before and after. At 15 minutes, it rings and vibrates until you start or dismiss. Dismissing shows a 10-second message.'
                                 : 'Ringing is off until alarm controls are available. A pop-up can still appear if allowed.'
                           : _status.systemAlarmsAuthorized
-                          ? 'Pings 10 minutes before, at start time, and 10 minutes after. An alarm rings 15 minutes after the start time if you haven’t started the step.'
-                          : 'Pings 10 minutes before, at start time, and 10 minutes after. Open the urgent notification at 15 minutes for a 10-second prompt.'
+                          ? 'Alerts 15 minutes before and at the start. An alarm rings 15 minutes after if you haven’t started.'
+                          : 'Alerts 15 minutes before and at the start. An urgent notification follows 15 minutes after if you haven’t started. On iOS 26 or later, allow alarms to hear it ring.'
                     : widget.android
                     ? 'Pings 10 minutes before and after. A motivational prompt follows at 15 minutes.'
-                    : 'Pings 10 minutes before, at start time, and 10 minutes after. A motivational prompt follows at 15 minutes.',
+                    : 'Alerts 15 minutes before and at the start. A motivational notification follows 15 minutes after if you haven’t started.',
                 style: const TextStyle(color: muted),
               ),
               if (!_status.notifications)
                 _permission(
                   widget.android && _reminder == StepReminder.hard
                       ? 'Allow notifications for the pings and the alarm controls on your lock screen.'
-                      : 'Allow notifications to receive the step pings.',
+                      : 'Allow notifications to receive step alerts.',
                   'Enable notifications',
                   'notifications',
+                ),
+              if (!widget.android && _status.notificationsInSummary)
+                const Text(
+                  'iOS can delay these alerts in Scheduled Summary. In iPhone Settings, set FOCOUS notifications to Immediate Delivery.',
+                  style: TextStyle(color: muted),
                 ),
               if (widget.android && _status.notifications && !_status.stepPings)
                 _permission(
@@ -702,7 +745,7 @@ class _StepDialogState extends State<StepDialog> with WidgetsBindingObserver {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: _save,
+          onPressed: _saving ? null : _save,
           child: Text(
             widget.series != null
                 ? 'Save series'

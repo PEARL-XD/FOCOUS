@@ -745,6 +745,7 @@ class ScreenTimeStatus {
     this.hasHardRules = true,
     this.limitCount = 0,
     this.shieldedCount = 0,
+    this.openingPauseCount = 0,
     this.taskAppCount = 0,
     this.pauseAtMillis = 0,
     this.taskChangeDelay = 0,
@@ -753,6 +754,7 @@ class ScreenTimeStatus {
 
   final bool available, authorized, running, hasHardRules;
   final int limitCount, shieldedCount;
+  final int openingPauseCount;
   final int taskAppCount;
   final int pauseAtMillis;
   final int taskChangeDelay;
@@ -766,6 +768,7 @@ class ScreenTimeStatus {
         hasHardRules: value['hasHardRules'] != false,
         limitCount: value['limitCount'] as int? ?? 0,
         shieldedCount: value['shieldedCount'] as int? ?? 0,
+        openingPauseCount: value['openingPauseCount'] as int? ?? 0,
         taskAppCount: value['taskAppCount'] as int? ?? 0,
         pauseAtMillis: value['pauseAtMillis'] as int? ?? 0,
         taskChangeDelay: value['taskChangeDelay'] as int? ?? 0,
@@ -788,6 +791,7 @@ class DeviceStatus {
     this.usageAccess = false,
     this.overlay = false,
     this.notifications = false,
+    this.notificationsInSummary = false,
     bool? focusReminders,
     bool? timerAlerts,
     this.partialProtection = false,
@@ -813,6 +817,7 @@ class DeviceStatus {
   final bool usageAccess;
   final bool overlay;
   final bool notifications;
+  final bool notificationsInSummary;
   final bool focusReminders, partialProtection, timerAlerts;
   final bool protectionSyncPending;
   final bool deviceSyncPending,
@@ -860,6 +865,7 @@ class DeviceStatus {
         usageAccess: value['usageAccess'] == true,
         overlay: value['overlay'] == true,
         notifications: value['notifications'] == true,
+        notificationsInSummary: value['notificationsInSummary'] == true,
         focusReminders: value['focusReminders'] as bool?,
         timerAlerts: value['timerAlerts'] as bool?,
         protectionSyncPending: value['protectionSyncPending'] == true,
@@ -956,10 +962,13 @@ class FocousDevice {
     );
   }
 
-  Future<bool> openScreenTime({bool showUsage = false}) async =>
+  Future<bool> openScreenTime({
+    bool showUsage = false,
+    bool showAdvanced = false,
+  }) async =>
       await _channel.invokeMethod<bool>(
         'screenTime',
-        showUsage ? true : null,
+        showAdvanced ? 'advanced' : (showUsage ? true : null),
       ) ??
       false;
 
@@ -973,6 +982,9 @@ class FocousDevice {
           .toList();
 
   Future<void> enableScreenTime() => _channel.invokeMethod('enableScreenTime');
+
+  Future<void> toggleScreenTimeProtection() =>
+      _channel.invokeMethod('toggleScreenTimeProtection');
 
   Future<void> applyWallpaper() => _channel.invokeMethod('wallpaper');
 

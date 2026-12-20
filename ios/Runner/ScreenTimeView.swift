@@ -10,12 +10,14 @@ import UserNotifications
 @available(iOS 16.0, *)
 @MainActor
 struct ScreenTimeView: View {
+  private enum Page: Hashable { case advanced }
   private let onDone: (Bool) -> Void
   private let onNotifications: (@escaping () -> Void) -> Void
   private let showsUsageOnOpen: Bool
 
   @Environment(\.scenePhase) private var scenePhase
   @State private var snapshot: ScreenTimeController.Snapshot?
+  @State private var path: [Page]
   @State private var error: String?
   @State private var requestingAccess = false
   @State private var pickingApps = false
@@ -34,10 +36,12 @@ struct ScreenTimeView: View {
   private let controller = ScreenTimeController.shared
 
   init(onNotifications: @escaping (@escaping () -> Void) -> Void, showsUsageOnOpen: Bool = false,
+       showsAdvancedOnOpen: Bool = false,
        onDone: @escaping (Bool) -> Void) {
     self.onNotifications = onNotifications
     self.showsUsageOnOpen = showsUsageOnOpen
     self.onDone = onDone
+    _path = State(initialValue: showsAdvancedOnOpen ? [.advanced] : [])
   }
 
   private var rules: [ScreenTimeRule] { snapshot?.state.rules ?? [] }
@@ -46,24 +50,21 @@ struct ScreenTimeView: View {
   private var settings: ScreenTimeOptions { snapshot?.state.settings ?? ScreenTimeOptions() }
 
   var body: some View {
-    NavigationStack {
+    NavigationStack(path: $path) {
       List {
         if snapshot == nil && error == nil {
           ProgressView("Loading Screen Time")
         } else if authorized {
           protectionSection
+          NavigationLink(value: Page.advanced) {
+            VStack(alignment: .leading, spacing: 4) {
+              Label("Advanced protection", systemImage: "slider.horizontal.3")
+              Text("Opening pause, shared budgets, scheduled blocks and task locks")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
           appLimitsSection
-          if #available(iOS 17.4, *), running, !rules.isEmpty {
-            usageTimerSection
-          }
-          sharedBudgetsSection
-          focusBlocksSection
-          Button {
-            confirmRuleChange { choosingTaskApps = true }
-          } label: {
-            Label("Apps for Finish the task first", systemImage: "lock.rectangle")
-          }
-          .disabled(rules.isEmpty)
+          focusNowSection
           Button { showingUsage = true } label: {
             Label("Usage report", systemImage: "chart.bar.xaxis")
           }
@@ -71,76 +72,71 @@ struct ScreenTimeView: View {
         } else {
           accessSection
         }
-        if let error = error {
-          Section {
-            Text(error)
-              .foregroundStyle(.secondary)
-            Button("Refresh status") { reload() }
-          }
-        }
+        errorSection
       }
       .navigationTitle("App limits")
       .navigationBarTitleDisplayMode(.inline)
+      .navigationDestination(for: Page.self) { _ in advancedPage }
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { onDone(practicedLimit) }
         }
       }
-      .sheet(isPresented: $pickingApps) {
-        AppSelectionSheet(applications: Set(rules.map(\.application))) { applications in
-          let added = applications.subtracting(rules.map(\.application))
-          let saved = run { try controller.setApplications(applications) }
-          practicedLimit = practicedLimit || (saved && !added.isEmpty)
-          return saved
-        }
+    }
+    .sheet(isPresented: $pickingApps) {
+      AppSelectionSheet(applications: Set(rules.map(\.application))) { applications in
+        let added = applications.subtracting(rules.map(\.application))
+        let saved = run { try controller.setApplications(applications) }
+        practicedLimit = practicedLimit || (saved && !added.isEmpty)
+        return saved
       }
-      .sheet(item: $editingRule) { rule in
-        DailyBudgetSheet(rule: rule, defaultMode: snapshot?.state.defaultMode ?? .hard) { updated in
-          let saved = run { try controller.setRule(updated) }
-          practicedLimit = practicedLimit || saved
-          return saved
-        }
+    }
+    .sheet(item: $editingRule) { rule in
+      DailyBudgetSheet(rule: rule, defaultMode: snapshot?.state.defaultMode ?? .hard) { updated in
+        let saved = run { try controller.setRule(updated) }
+        practicedLimit = practicedLimit || saved
+        return saved
       }
-      .sheet(isPresented: $showingUsage) {
-        ProtectedUsageView(applications: Set(rules.map(\.application)),
-                           initialDays: showsUsageOnOpen ? 14 : 0)
+    }
+    .sheet(isPresented: $showingUsage) {
+      ProtectedUsageView(applications: Set(rules.map(\.application)),
+                         initialDays: showsUsageOnOpen ? 14 : 0)
+    }
+    .sheet(item: $editingBudget) { budget in
+      let unavailable = settings.budgets.filter { $0.id != budget.id }.reduce(into: Set<UUID>()) {
+        $0.formUnion($1.apps)
       }
-      .sheet(item: $editingBudget) { budget in
-        let unavailable = settings.budgets.filter { $0.id != budget.id }.reduce(into: Set<UUID>()) {
-          $0.formUnion($1.apps)
-        }
-        SharedBudgetSheet(budget: budget, rules: rules.filter { !unavailable.contains($0.id) }) { edited in
-          run { try controller.saveBudget(edited) }
-        }
+      SharedBudgetSheet(budget: budget, rules: rules.filter { !unavailable.contains($0.id) }) { edited in
+        run { try controller.saveBudget(edited) }
       }
-      .sheet(item: $editingBlock) { block in
-        FocusBlockSheet(block: block, rules: rules) { edited in
-          let saved = run { try controller.saveBlock(edited) }
-          return saved ? nil : (error ?? "Could not save the focus block.")
-        }
+    }
+    .sheet(item: $editingBlock) { block in
+      FocusBlockSheet(block: block, rules: rules) { edited in
+        let saved = run { try controller.saveBlock(edited) }
+        return saved ? nil : (error ?? "Could not save the focus block.")
       }
-      .sheet(isPresented: $startingQuickFocus) {
-        QuickFocusSheet(rules: rules) { minutes, apps in
-          let started = run { try controller.startQuickFocus(minutes: minutes, apps: apps) }
-          return started ? nil : (error ?? "Could not start the focus block.")
-        }
+    }
+    .sheet(isPresented: $startingQuickFocus) {
+      QuickFocusSheet(rules: rules) { minutes, apps in
+        let started = run { try controller.startQuickFocus(minutes: minutes, apps: apps) }
+        return started ? nil : (error ?? "Could not start the focus block.")
       }
-      .sheet(isPresented: $choosingTaskApps) {
-        TaskLockAppsSheet(rules: rules, selected: snapshot?.state.taskLockApps ?? []) { apps in
-          run { try controller.changeTaskLockApps(apps) }
-        }
+    }
+    .sheet(isPresented: $choosingTaskApps) {
+      TaskLockAppsSheet(rules: rules, selected: snapshot?.state.taskLockApps ?? []) { apps in
+        run { try controller.changeTaskLockApps(apps) }
       }
-      .task { await restore() }
-      .task(id: nextDeadline) {
-        guard let deadline = nextDeadline else { return }
-        do {
-          try await Task.sleep(nanoseconds: UInt64(max(0, deadline.timeIntervalSinceNow) * 1_000_000_000))
-        } catch { return }
-        run { try controller.snapshot() }
-      }
-      .onChange(of: scenePhase) { phase in
-        if phase == .active && !requestingAccess { reload() }
-      }
+    }
+    .task { await restore() }
+    .task(id: nextDeadline) {
+      guard let deadline = nextDeadline else { return }
+      do {
+        try await Task.sleep(nanoseconds: UInt64(max(0, deadline.timeIntervalSinceNow) * 1_000_000_000))
+      } catch { return }
+      run { try controller.snapshot() }
+    }
+    .onChange(of: scenePhase) { phase in
+      if phase == .active && !requestingAccess { reload() }
     }
     .allowsHitTesting(ruleChange == nil)
     .accessibilityHidden(ruleChange != nil)
@@ -178,8 +174,7 @@ struct ScreenTimeView: View {
   }
 
   private func confirmRuleChange(_ apply: @escaping () -> Void) {
-    let hasHardRules = snapshot?.platformValues["hasHardRules"] as? Bool == true ||
-      snapshot?.state.taskLockApps?.isEmpty == false
+    let hasHardRules = snapshot?.hasHardRules == true
     guard running && hasHardRules && settings.pauseDelay > 0 else { apply(); return }
     ruleChange = (Date().addingTimeInterval(Double(settings.pauseDelay)), apply)
   }
@@ -200,7 +195,80 @@ struct ScreenTimeView: View {
             .monospacedDigit()
         }
       }
-      Picker("Pause and rule change delay", selection: Binding(get: { settings.pauseDelay }, set: { seconds in
+    } header: {
+      Text("Protection")
+    } footer: {
+      Text(rules.isEmpty
+        ? "Choose at least one app before starting protection."
+        : "Start protection to apply your saved app limits and locks. Pausing keeps your rules saved.")
+    }
+  }
+
+  private var advancedPage: some View {
+    List {
+      if snapshot == nil && error == nil {
+        ProgressView("Loading Screen Time")
+      } else if authorized {
+        openingPauseSection
+        ruleDefaultsSection
+        sharedBudgetsSection
+        scheduledBlocksSection
+        taskAppsSection
+        openingRemindersSection
+        if #available(iOS 17.4, *), running, !rules.isEmpty {
+          usageTimerSection
+        }
+      } else {
+        accessSection
+      }
+      errorSection
+    }
+    .navigationTitle("Advanced protection")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) {
+        Button("Done") { onDone(practicedLimit) }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var errorSection: some View {
+    if let error {
+      Section {
+        Text(error).foregroundStyle(.secondary)
+        Button("Refresh status") { reload() }
+      }
+    }
+  }
+
+  private var openingPauseSection: some View {
+    Section {
+      if rules.isEmpty {
+        Text("Choose apps in App limits first.").foregroundStyle(.secondary)
+      }
+      ForEach(rules) { rule in
+        Toggle(isOn: Binding(get: {
+          rules.first { $0.id == rule.id }?.openingPause == true
+        }, set: { enabled in
+          confirmRuleChange { run { try controller.setOpeningPause(enabled, for: rule.id) } }
+        })) {
+          Label(rule.application)
+        }
+      }
+    } header: {
+      Text("Opening pause")
+    } footer: {
+      Text("When there’s an unfinished step due today or earlier, this gives you a choice when opening a selected app. Start your step or use the app for two minutes. Your daily limits and other locks still apply.")
+      if #unavailable(iOS 26.5) {
+        Text("If notifications are off, open FOCOUS after tapping Start my next step.")
+      }
+    }
+  }
+
+  private var ruleDefaultsSection: some View {
+    Section {
+      Picker("Delay before pausing or editing", selection: Binding(get: { settings.pauseDelay }, set: { seconds in
         if seconds != settings.pauseDelay {
           confirmRuleChange { run { try controller.changePauseDelay(seconds) } }
         }
@@ -219,8 +287,10 @@ struct ScreenTimeView: View {
         Text("Hard Mode").tag(ScreenTimeMode.hard)
         Text("Reminder").tag(ScreenTimeMode.reminder)
       }
+    } header: {
+      Text("Rule defaults")
     } footer: {
-      Text("Screen Time handles the countdown when FOCOUS is closed. If your iPhone is idle, the pause takes effect when you use it again.")
+      Text("Hard Mode blocks an app when its limit is reached. Reminder sends an alert and lets you keep using it. The delay gives you time to reconsider before pausing or changing active hard rules.")
     }
   }
 
@@ -281,7 +351,8 @@ struct ScreenTimeView: View {
   }
 
   private var appLimitsSection: some View {
-    Section {
+    let plan = ScreenTimeStorage.plan()
+    return Section {
       Button {
         confirmRuleChange { pickingApps = true }
       } label: {
@@ -296,13 +367,6 @@ struct ScreenTimeView: View {
           onNotifications { reload() }
         }
       }
-      if !rules.isEmpty {
-        DisclosureGroup("Remind me when an app opens") {
-          Text("In Shortcuts, create an App automation for your protected apps. Choose Is Opened and Run Immediately, then add FOCOUS → Remind Me to Focus.")
-          Text("If you’ve started a step and left it unfinished, you’ll get a five-minute reminder when you return to one of those apps. Other opening reminders are spaced at least 20 minutes apart.")
-            .foregroundStyle(.secondary)
-        }
-      }
       ForEach(rules) { rule in
         Button {
           confirmRuleChange { editingRule = rule }
@@ -310,7 +374,7 @@ struct ScreenTimeView: View {
           VStack(alignment: .leading, spacing: 4) {
             Label(rule.application)
               .foregroundStyle(.primary)
-            Text(ruleDetail(rule))
+            Text(ruleDetail(rule, plan: plan))
               .font(.caption)
               .foregroundStyle(.secondary)
           }
@@ -325,7 +389,7 @@ struct ScreenTimeView: View {
       Text("Daily app limits")
     } footer: {
       if #available(iOS 17.4, *) {
-        Text("Daily limits reset at midnight. Reminder mode sends a notification when the limit is reached. Hard Mode shields the app.")
+        Text("Tap an app to change its daily limit. Limits reset at midnight. An app can also be blocked by a shared budget, focus block or task lock.")
       } else {
         Text("Daily budgets reset at midnight. On this iOS version, counting begins when protection starts or a monitored limit changes.")
       }
@@ -333,7 +397,7 @@ struct ScreenTimeView: View {
   }
 
   private var sharedBudgetsSection: some View {
-    Section("Shared budgets") {
+    Section {
       ForEach(settings.budgets) { budget in
         Button {
           confirmRuleChange { editingBudget = budget }
@@ -354,11 +418,14 @@ struct ScreenTimeView: View {
         Label("Add shared budget", systemImage: "plus")
       }
       .disabled(rules.count < 2)
+    } header: {
+      Text("Shared budgets")
+    } footer: {
+      Text("Give several apps one combined daily limit. Each app follows its own Hard Mode or Reminder setting when the budget runs out.")
     }
   }
 
-  @ViewBuilder
-  private var focusBlocksSection: some View {
+  private var focusNowSection: some View {
     Section {
       if running, let quick = snapshot?.state.quickFocus {
         HStack {
@@ -374,7 +441,12 @@ struct ScreenTimeView: View {
       }
     } header: {
       Text("Focus now")
+    } footer: {
+      Text("Start a timed session that blocks the apps you select.")
     }
+  }
+
+  private var scheduledBlocksSection: some View {
     Section {
       ForEach(settings.blocks) { block in
         Button {
@@ -403,6 +475,33 @@ struct ScreenTimeView: View {
       if !settings.blocks.isEmpty {
         Text("To silence notifications while FOCOUS is closed, set up Quiet Focus in FOCOUS Settings. Create a Time of Day automation for each start time and its weekdays. Update it if you change the schedule.")
       }
+    }
+  }
+
+  private var taskAppsSection: some View {
+    Section {
+      Button {
+        confirmRuleChange { choosingTaskApps = true }
+      } label: {
+        Label("Choose apps for task locks", systemImage: "lock.rectangle")
+      }
+      .disabled(rules.isEmpty)
+    } header: {
+      Text("Finish the task first")
+    } footer: {
+      Text("Choose which apps to block when you lock a step from Focus. Mark the step done to lift that lock.")
+    }
+  }
+
+  private var openingRemindersSection: some View {
+    Section {
+      DisclosureGroup("Set up in Shortcuts") {
+        Text("Create an App automation for your selected apps. Choose Is Opened and Run Immediately, then add FOCOUS → Remind Me to Focus.")
+      }
+    } header: {
+      Text("Reminders when apps open")
+    } footer: {
+      Text("Get a reminder to try five more minutes on a step you started and left unfinished.")
     }
   }
 
@@ -440,13 +539,18 @@ struct ScreenTimeView: View {
     return "\(window) · \(days.joined(separator: ", "))"
   }
 
-  private func ruleDetail(_ rule: ScreenTimeRule) -> String {
+  private func ruleDetail(_ rule: ScreenTimeRule, plan: RecoveryPlan?) -> String {
     let time = rule.weekendMinutes.map { "\(rule.minutes) min weekdays · \($0) min weekends" }
       ?? "\(rule.minutes) min / day"
     let mode = rule.effectiveMode(settings.defaultMode ?? .hard) == .hard ? "Hard Mode" : "Reminder"
-    let shielded = snapshot?.state.shieldedApps(at: Date()).contains(rule.application) == true
-    let pause = rule.openingPause == true ? " · Opening pause" : ""
-    return "\(time) · \(shielded ? "Shielded" : mode)\(pause)"
+    let reason = snapshot?.state.shield(for: rule, plan: plan, at: Date())
+    let status: String?
+    if case .openingPause? = reason {
+      status = "Opening pause ready"
+    } else {
+      status = reason.map { "Blocked · \($0.status)" }
+    }
+    return [time, mode, status].compactMap { $0 }.joined(separator: " · ")
   }
 
   private func reload() {
@@ -650,17 +754,6 @@ private struct DailyBudgetSheet: View {
           }
         }
         BudgetFields(minutes: $rule.minutes, weekend: $rule.weekendMinutes)
-        Section {
-          Toggle("Pause before opening", isOn: Binding(
-            get: { rule.openingPause == true }, set: { rule.openingPause = $0 }))
-        } footer: {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("Choose your next task or open this app for two minutes. Screen Time controls when the shield returns.")
-            if #unavailable(iOS 26.5) {
-              Text("After choosing your next step with notifications off, open FOCOUS to start.")
-            }
-          }
-        }
         Section {
           TextField("Personal reminder (optional)", text: Binding(
             get: { rule.nudgeText ?? "" }, set: { rule.nudgeText = String($0.prefix(100)) }))

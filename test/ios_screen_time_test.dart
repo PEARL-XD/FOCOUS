@@ -8,6 +8,68 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'saving a timed iPhone step offers the relevant reminder access',
+    (tester) async {
+      const channel = MethodChannel('com.focous/device');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final permissions = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'permission') {
+          permissions.add(call.arguments as String);
+        }
+        if (call.method == 'status') {
+          return {'notifications': true, 'systemAlarmsAuthorized': true};
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final tomorrow = calendarDay(DateTime.now(), 1);
+      StepDraft? saved;
+
+      for (final reminder in [StepReminder.reminder, StepReminder.hard]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    saved = await showDialog<StepDraft>(
+                      context: context,
+                      builder: (_) => StepDialog(
+                        day: tomorrow,
+                        step: Step(
+                          id: 'scheduled-step',
+                          title: 'Write three script ideas',
+                          day: dayKey(tomorrow),
+                          startMinute: 300,
+                          reminder: reminder,
+                        ),
+                        smaller: false,
+                        android: false,
+                        device: FocousDevice(),
+                        status: const DeviceStatus(),
+                      ),
+                    );
+                  },
+                  child: const Text('Edit timed step'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Edit timed step'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save step'));
+        await tester.pumpAndSettle();
+        expect(saved?.reminder, reminder);
+      }
+
+      expect(permissions, ['prepareStepReminder', 'prepareHardReminder']);
+    },
+  );
+
   testWidgets('iPhone onboarding can start protection before saving the plan', (
     tester,
   ) async {
@@ -78,11 +140,16 @@ void main() {
   testWidgets('iPhone Focus opens Screen Time and refreshes when it closes', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     const channel = MethodChannel('com.focous/device');
     final screenTimeClosed = Completer<void>();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var opened = false;
+    var running = false;
+    var openedAdvanced = 0;
+    var protectionChanges = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'load':
@@ -95,15 +162,25 @@ void main() {
             'screenTime': <String, Object>{
               'available': true,
               'authorized': screenTimeClosed.isCompleted,
-              'running': screenTimeClosed.isCompleted,
+              'running': running,
               'limitCount': screenTimeClosed.isCompleted ? 2 : 0,
-              'shieldedCount': screenTimeClosed.isCompleted ? 1 : 0,
+              'shieldedCount': running ? 2 : 0,
+              'openingPauseCount': running ? 1 : 0,
             },
           };
         case 'screenTime':
+          if (call.arguments == 'advanced') {
+            openedAdvanced++;
+            return false;
+          }
           opened = true;
           await screenTimeClosed.future;
+          running = true;
           return true;
+        case 'toggleScreenTimeProtection':
+          protectionChanges++;
+          running = !running;
+          return null;
       }
       return null;
     });
@@ -121,14 +198,37 @@ void main() {
     await tester.tap(setup);
     await tester.pump();
     expect(opened, isTrue);
-    expect(find.text('Hard Mode is active'), findsNothing);
+    expect(find.text('Protection is on'), findsNothing);
 
     screenTimeClosed.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Hard Mode is active'), findsOneWidget);
-    expect(find.text('2 app limits · 1 shielded'), findsOneWidget);
+    expect(find.text('Protection is on'), findsOneWidget);
+    expect(
+      find.text('2 app limits · 1 blocked now · 1 opening pause ready'),
+      findsOneWidget,
+    );
     expect(find.text('Manage app limits'), findsOneWidget);
     expect(find.text('Tutorial complete'), findsOneWidget);
+
+    await tester.tap(find.text('Pause protection'));
+    await tester.pumpAndSettle();
+    expect(find.text('Protection is off'), findsOneWidget);
+    await tester.tap(find.text('Start protection'));
+    await tester.pumpAndSettle();
+    expect(find.text('Protection is on'), findsOneWidget);
+    expect(protectionChanges, 2);
+
+    final advanced = find.text('Advanced protection').hitTestable();
+    expect(advanced, findsOneWidget);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
+    expect(openedAdvanced, 1);
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Settings'));
+    await tester.pumpAndSettle();
+    expect(advanced, findsOneWidget);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
+    expect(openedAdvanced, 2);
 
     await tester.tap(find.widgetWithText(NavigationDestination, 'Today'));
     await tester.pumpAndSettle();

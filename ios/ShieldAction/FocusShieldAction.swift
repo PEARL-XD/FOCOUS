@@ -10,7 +10,7 @@ final class FocusShieldAction: ShieldActionDelegate {
     completionHandler: @escaping (ShieldActionResponse) -> Void
   ) {
     let now = Date()
-    guard var state = try? ScreenTimeStorage.read() else { completionHandler(.none); return }
+    guard var state = try? ScreenTimeStorage.read() else { completionHandler(.close); return }
     if let deadline = state.pauseAt, deadline <= now {
       // Reconcile the shield if a tap reaches us before the monitor's end callback.
       do {
@@ -23,10 +23,18 @@ final class FocusShieldAction: ShieldActionDelegate {
     let plan = ScreenTimeStorage.plan()
     guard let rule = state.rules.first(where: { $0.application == application }),
           let reason = state.shield(for: rule, plan: plan, at: now) else {
-      completionHandler(.none)
+      // A stale sheet can outlive a completed step or an edited rule.
+      do {
+        let refreshed = try ScreenTimeStorage.update()
+        let stillBlocked = refreshed.shieldedApps(at: Date()).contains(application)
+        completionHandler(stillBlocked ? .defer : .none)
+      } catch {
+        logger.error("Could not refresh a stale shield: \(error.localizedDescription, privacy: .private)")
+        completionHandler(.close)
+      }
       return
     }
-    if case .openingPause = reason {
+    if case .openingPause(let step) = reason {
       switch action {
       case .secondaryButtonPressed:
         do {
@@ -36,7 +44,7 @@ final class FocusShieldAction: ShieldActionDelegate {
           completionHandler(.defer)
         }
       case .primaryButtonPressed:
-        sendStep(state.nextStep(for: plan, at: now) ?? plan?.upcomingToday(at: now), opening: true, tappedAt: now,
+        sendStep(step, opening: true, tappedAt: now,
                  completionHandler: completionHandler)
       default:
         completionHandler(.close)
@@ -63,11 +71,12 @@ final class FocusShieldAction: ShieldActionDelegate {
 
   private func sendStep(_ step: RecoveryPlan.Step?, opening: Bool, tappedAt: Date,
                         completionHandler: @escaping (ShieldActionResponse) -> Void) {
-    guard step != nil || opening else {
+    guard let step else {
       completionHandler(.close)
       return
     }
-    let command = step.map { "focusStep:\($0.id)" } ?? "today"
+    let action = opening ? "quickStep" : "focusStep"
+    let command = "\(action):\(step.id)"
     let identifier = "focous.shield-start"
     let notices = UNUserNotificationCenter.current()
     if #available(iOS 26.5, *), recordAction(command, tappedAt: tappedAt) {
@@ -80,14 +89,9 @@ final class FocusShieldAction: ShieldActionDelegate {
     let content = UNMutableNotificationContent()
     content.title = opening ? "Start my next step" : "Start 5 minutes"
     content.sound = ReminderTone.reminder.notificationSound
-    if let step {
-      content.body = step.title
-      content.categoryIdentifier = "focous.recovery"
-      content.userInfo = ["stepId": step.id, "action": "focusStep"]
-    } else {
-      content.body = "Open FOCOUS to choose what to work on."
-      content.userInfo = ["action": "today"]
-    }
+    content.body = step.title
+    content.categoryIdentifier = "focous.recovery"
+    content.userInfo = ["stepId": step.id, "action": action]
     let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
     notices.getNotificationSettings { settings in
       let allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)

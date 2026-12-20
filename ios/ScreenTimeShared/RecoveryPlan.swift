@@ -108,6 +108,14 @@ struct RecoveryPlan: Decodable {
     return earliest(steps ?? []) ?? earliest(otherGoalSteps ?? [])
   }
 
+  func openingStep(at now: Date) -> Step? {
+    let today = Self.dayKey(now)
+    var current = self
+    current.steps = steps?.filter { $0.day <= today }
+    current.otherGoalSteps = otherGoalSteps?.filter { $0.day <= today }
+    return current.next(at: now) ?? current.upcomingToday(at: now)
+  }
+
   func next(at now: Date) -> Step? {
     next(in: steps ?? [], at: now) ?? next(in: otherGoalSteps ?? [], at: now)
   }

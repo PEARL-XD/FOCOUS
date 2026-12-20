@@ -21,20 +21,24 @@ class FocusView extends StatelessWidget {
     required this.onAddApp,
     required this.onEditApp,
     required this.onOpenScreenTime,
+    required this.onOpenAdvancedProtection,
     required this.onStats,
     required this.onRefresh,
     this.highlightAddApp = false,
+    this.changingScreenTimeProtection = false,
   });
 
   final Plan plan;
   final DeviceStatus status;
   final bool android, highlightAddApp;
+  final bool changingScreenTimeProtection;
   final DateTime now;
   final ValueChanged<int> onPauseDelay;
   final void Function(SharedBudget?) onEditBudget;
   final void Function(FocusBlock?) onEditBlock;
   final ValueChanged<FocusMode> onMode;
   final VoidCallback onProtect, onAddApp, onOpenScreenTime;
+  final VoidCallback onOpenAdvancedProtection;
   final VoidCallback onStats;
   final VoidCallback onStartQuickFocus, onEndQuickFocus;
   final VoidCallback onTaskLock;
@@ -85,7 +89,10 @@ class FocusView extends StatelessWidget {
             highlighted: highlightAddApp,
             child: _ScreenTimeCard(
               status: status.screenTime,
+              now: now,
               onManage: onOpenScreenTime,
+              onAdvanced: onOpenAdvancedProtection,
+              onProtect: changingScreenTimeProtection ? null : onProtect,
             ),
           ),
           const SizedBox(height: 12),
@@ -101,7 +108,7 @@ class FocusView extends StatelessWidget {
                   : plan.lockedStep == null
                   ? 'Lock selected apps until you mark a step done.'
                   : !android && !status.screenTime.running
-                  ? 'Lock saved. Start protection in App limits to use it.'
+                  ? 'Lock saved. Tap Start protection above to turn it on.'
                   : 'Unlock after completing ${plan.lockedStep!.title}',
             ),
             trailing: const Icon(Icons.chevron_right),
@@ -503,13 +510,30 @@ class _RuleSummary extends StatelessWidget {
 }
 
 class _ScreenTimeCard extends StatelessWidget {
-  const _ScreenTimeCard({required this.status, required this.onManage});
+  const _ScreenTimeCard({
+    required this.status,
+    required this.now,
+    required this.onManage,
+    required this.onAdvanced,
+    required this.onProtect,
+  });
 
   final ScreenTimeStatus status;
-  final VoidCallback onManage;
+  final DateTime now;
+  final VoidCallback onManage, onAdvanced;
+  final VoidCallback? onProtect;
 
   @override
   Widget build(BuildContext context) {
+    final pauseSeconds =
+        ((status.pauseAtMillis - now.millisecondsSinceEpoch) / 1000).ceil();
+    final pausePending = pauseSeconds > 0;
+    final active =
+        status.running && (status.pauseAtMillis == 0 || pausePending);
+    final canToggle =
+        status.available && status.authorized && status.limitCount > 0;
+    final pauses = status.openingPauseCount;
+    final blocked = status.shieldedCount - pauses;
     final details = switch (status) {
       ScreenTimeStatus(available: false) =>
         'App limits require iOS 16 or later.',
@@ -517,14 +541,17 @@ class _ScreenTimeCard extends StatelessWidget {
       ScreenTimeStatus(authorized: false) =>
         'Allow Screen Time, then choose the apps you want to limit.',
       ScreenTimeStatus(limitCount: 0) =>
-        'Choose an app and set its own daily budget.',
-      ScreenTimeStatus(
-        :final limitCount,
-        :final running,
-        :final shieldedCount,
-      ) =>
-        '${limitCount == 1 ? '1 app limit' : '$limitCount app limits'} · '
-            '${running ? '$shieldedCount shielded' : 'Protection paused'}',
+        'Choose the apps you want to limit, then start protection.',
+      _ when pausePending => 'Protection pauses in $pauseSeconds s.',
+      ScreenTimeStatus(:final limitCount) => [
+        limitCount == 1 ? '1 app limit' : '$limitCount app limits',
+        if (!active) 'Rules saved',
+        if (active && (blocked > 0 || pauses == 0)) '$blocked blocked now',
+        if (active && pauses > 0)
+          pauses == 1
+              ? '1 opening pause ready'
+              : '$pauses opening pauses ready',
+      ].join(' · '),
     };
     return Surface(
       child: Column(
@@ -532,15 +559,15 @@ class _ScreenTimeCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              IconTile(Icons.shield_outlined, highlight: status.running),
+              IconTile(Icons.shield_outlined, highlight: active),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  status.running
-                      ? status.hasHardRules
-                            ? 'Hard Mode is active'
-                            : 'Reminders are active'
-                      : 'Screen Time',
+                  !canToggle
+                      ? 'App protection'
+                      : active
+                      ? 'Protection is on'
+                      : 'Protection is off',
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w900,
@@ -551,20 +578,57 @@ class _ScreenTimeCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(details, style: const TextStyle(color: muted, height: 1.4)),
-          if (status.available) ...[
+          if (canToggle) ...[
             const SizedBox(height: 6),
-            const Text(
-              'Set daily limits, shared budgets, or scheduled focus blocks.',
-              style: TextStyle(color: muted, height: 1.4),
+            Text(
+              active
+                  ? 'Pausing stops app limits and locks until you start protection again.'
+                  : 'Start to apply your saved app limits and locks.',
+              style: const TextStyle(color: muted, height: 1.4),
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: onManage,
-              icon: const Icon(Icons.hourglass_bottom),
+              onPressed: onProtect,
+              icon: Icon(
+                pausePending
+                    ? Icons.undo
+                    : (active ? Icons.pause : Icons.play_arrow),
+              ),
               label: Text(
-                status.authorized ? 'Manage app limits' : 'Set up Screen Time',
+                pausePending
+                    ? 'Cancel pause'
+                    : active
+                    ? 'Pause protection'
+                    : 'Start protection',
               ),
             ),
+          ],
+          if (status.available) ...[
+            const SizedBox(height: 6),
+            if (canToggle)
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: onManage,
+                    child: const Text('Manage app limits'),
+                  ),
+                  TextButton(
+                    onPressed: onAdvanced,
+                    child: const Text('Advanced protection'),
+                  ),
+                ],
+              )
+            else
+              FilledButton.icon(
+                onPressed: onManage,
+                icon: const Icon(Icons.hourglass_bottom),
+                label: Text(
+                  status.authorized
+                      ? 'Manage app limits'
+                      : 'Set up Screen Time',
+                ),
+              ),
           ],
         ],
       ),
@@ -655,6 +719,7 @@ class SettingsView extends StatelessWidget {
     required this.onUpdate,
     required this.onPermission,
     required this.onWallpaper,
+    required this.onOpenAdvancedProtection,
     required this.onSetup,
     this.onTutorial,
   });
@@ -665,6 +730,7 @@ class SettingsView extends StatelessWidget {
   final ValueChanged<Plan> onUpdate;
   final ValueChanged<String> onPermission;
   final VoidCallback onWallpaper, onSetup;
+  final VoidCallback onOpenAdvancedProtection;
   final VoidCallback? onTutorial;
 
   @override
@@ -678,6 +744,57 @@ class SettingsView extends StatelessWidget {
           'Settings',
           caption: 'Make the reminders work for you.',
         ),
+        if (!android && status.screenTime.available) ...[
+          Surface(
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const IconTile(Icons.tune),
+              title: const Text('Advanced protection'),
+              subtitle: const Text(
+                'Opening pause, shared budgets, focus schedules and task locks.',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onOpenAdvancedProtection,
+            ),
+          ),
+          const SizedBox(height: 16),
+          const SectionTitle('Reminder permissions'),
+          const SizedBox(height: 8),
+          Surface(
+            child: Column(
+              children: [
+                _PermissionRow(
+                  'Step notifications',
+                  status.notificationsInSummary
+                      ? 'Scheduled Summary can delay your alerts.'
+                      : status.notifications
+                      ? 'Allowed. Manage sounds and Lock Screen alerts in iPhone Settings.'
+                      : 'Allow iPhone to show your scheduled step reminders.',
+                  Icons.notifications_outlined,
+                  () => onPermission(
+                    status.notifications
+                        ? 'notificationSettings'
+                        : 'notifications',
+                  ),
+                ),
+                if (status.systemAlarmsAvailable)
+                  _PermissionRow(
+                    'Hard reminder alarms',
+                    status.systemAlarmsAuthorized
+                        ? 'Allowed. A hard reminder can ring if you haven’t started.'
+                        : 'Allow FOCOUS to ring for a missed hard reminder.',
+                    Icons.alarm,
+                    () => onPermission(
+                      status.systemAlarmsAuthorized
+                          ? 'appSettings'
+                          : 'systemAlarms',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         if (android && (!status.timerAlerts || !status.exactAlarms))
           Surface(
             child: Column(

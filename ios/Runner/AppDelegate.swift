@@ -23,6 +23,7 @@ import os
   private var planSyncPending = false
   private let alarmRecordsKey = "focous.scheduled-alarms"
   private var stepNoticeWork: Task<Bool, Never>?
+  private var reminderBackgroundTask: UIBackgroundTaskIdentifier = .invalid
   private var requestedRefresh: Date?
   private var lastNotificationAccess: Bool?
   private var lastNoticeRefresh = Date.distantPast
@@ -48,6 +49,9 @@ import os
                                            name: UIApplication.didBecomeActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(refreshQuietFocus),
                                            name: UIApplication.significantTimeChangeNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(rescheduleAfterTimeChange),
+                                           name: UIApplication.significantTimeChangeNotification, object: nil)
+    let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
     notices.delegate = checkInDelegate
     notices.setNotificationCategories([
       UNNotificationCategory(
@@ -70,7 +74,7 @@ import os
       lastAlarmAuthorization = AlarmManager.shared.authorizationState == .authorized
     }
     updateStepReminders(from: plan, to: plan)
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    return launched
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -123,8 +127,7 @@ import os
       }
       notices.getNotificationSettings { settings in
         Task { @MainActor in
-          let allowed = settings.authorizationStatus == .authorized ||
-            settings.authorizationStatus == .provisional
+          let allowed = self.canPresentReminders(settings)
           if self.lastNotificationAccess == false && allowed {
             let plan = self.currentPlan()
             self.updateStepReminders(from: plan, to: plan)
@@ -134,6 +137,9 @@ import os
             "reminderSyncPending": self.reminderSyncPending,
             "notifications": allowed
           ]
+          if #available(iOS 15.0, *) {
+            device["notificationsInSummary"] = settings.scheduledDeliverySetting == .enabled
+          }
           if #available(iOS 26.0, *) {
             device["systemAlarmsAvailable"] = true
             device["systemAlarmsAuthorized"] = self.refreshAlarmAuthorization()
@@ -159,7 +165,8 @@ import os
     case "apps":
       result([])
     case "screenTime":
-      openScreenTime(result, showUsage: call.arguments as? Bool == true)
+      openScreenTime(result, showUsage: call.arguments as? Bool == true,
+                     showAdvanced: call.arguments as? String == "advanced")
     case "recentScreenTimeUsage":
       openRecentScreenTimeUsage(result)
     case "enableScreenTime":
@@ -177,11 +184,38 @@ import os
       } else {
         result(FlutterError(code: "screenTime", message: "App limits require iOS 16 or later.", details: nil))
       }
+    case "toggleScreenTimeProtection":
+      guard #available(iOS 16.0, *) else {
+        result(FlutterError(code: "screenTime", message: "App limits require iOS 16 or later.", details: nil))
+        return
+      }
+      do {
+        if planSyncPending {
+          let current = try ScreenTimeController.shared.snapshot()
+          if !current.running || current.state.pauseAt != nil {
+            result(FlutterError(code: "sync", message: "Retry protection sync before starting protection.", details: nil))
+            return
+          }
+        }
+        _ = try ScreenTimeController.shared.toggleProtection()
+        QuietFocusShortcut.sync()
+        result(nil)
+      } catch {
+        result(FlutterError(code: "screenTime", message: error.localizedDescription, details: nil))
+      }
     case "permission":
-      if call.arguments as? String == "systemAlarms" {
-        requestAlarmPermission(result)
-      } else {
-        requestNotifications(result)
+      switch call.arguments as? String {
+      case "systemAlarms": requestAlarmPermission(result)
+      case "notificationSettings":
+        if #available(iOS 15.4, *) {
+          openSettings(UIApplication.openNotificationSettingsURLString, result: result)
+        } else {
+          openSettings(UIApplication.openSettingsURLString, result: result)
+        }
+      case "appSettings": openSettings(UIApplication.openSettingsURLString, result: result)
+      case "prepareStepReminder": prepareStepReminder(hard: false, result: result)
+      case "prepareHardReminder": prepareStepReminder(hard: true, result: result)
+      default: requestNotifications(result)
       }
     case "takeAction":
       var action = WidgetPlanStore.takeAction()
@@ -196,7 +230,7 @@ import os
     }
   }
 
-  private func openScreenTime(_ result: @escaping FlutterResult, showUsage: Bool) {
+  private func openScreenTime(_ result: @escaping FlutterResult, showUsage: Bool, showAdvanced: Bool) {
     guard #available(iOS 16.0, *) else {
       result(FlutterError(code: "screenTime", message: "App limits require iOS 16 or later.", details: nil))
       return
@@ -208,7 +242,7 @@ import os
     let screen = ScreenTimeView(onNotifications: { [weak self] done in
       guard let self else { done(); return }
       self.requestNotifications { _ in done() }
-    }, showsUsageOnOpen: showUsage) { [weak top] practicedLimit in
+    }, showsUsageOnOpen: showUsage, showsAdvancedOnOpen: showAdvanced) { [weak top] practicedLimit in
       guard let top = top else {
         result(practicedLimit)
         return
@@ -254,6 +288,48 @@ import os
     return top
   }
 
+  private func canPresentReminders(_ settings: UNNotificationSettings) -> Bool {
+    let status = settings.authorizationStatus
+    return (status == .authorized || status == .provisional) &&
+      [settings.alertSetting, settings.lockScreenSetting, settings.notificationCenterSetting]
+        .contains(.enabled)
+  }
+
+  private func openSettings(_ address: String, result: @escaping FlutterResult) {
+    guard let url = URL(string: address) else {
+      result(FlutterError(code: "settings", message: "Could not open iPhone Settings.", details: nil))
+      return
+    }
+    UIApplication.shared.open(url, options: [:]) { opened in
+      if opened { result(nil) }
+      else { result(FlutterError(code: "settings", message: "Could not open iPhone Settings.", details: nil)) }
+    }
+  }
+
+  private func prepareStepReminder(hard: Bool, result: @escaping FlutterResult) {
+    Task { @MainActor in
+      let settings = await self.notices.notificationSettings()
+      if settings.authorizationStatus == .notDetermined || settings.authorizationStatus == .provisional {
+        do {
+          _ = try await self.notices.requestAuthorization(options: [.alert, .sound])
+        } catch {
+          Logger(subsystem: "com.focous.focous", category: "Reminders")
+            .error("Could not request notification access: \(error.localizedDescription, privacy: .private)")
+        }
+      }
+      if hard, #available(iOS 26.0, *), AlarmManager.shared.authorizationState == .notDetermined {
+        do {
+          _ = try await AlarmManager.shared.requestAuthorization()
+        } catch {
+          Logger(subsystem: "com.focous.focous", category: "Reminders")
+            .error("Could not request alarm access: \(error.localizedDescription, privacy: .private)")
+        }
+      }
+      // Saving the step will reconcile reminders even if access was declined.
+      result(nil)
+    }
+  }
+
   private func requestNotifications(_ result: @escaping FlutterResult) {
     notices.getNotificationSettings { [weak self] settings in
       DispatchQueue.main.async {
@@ -261,7 +337,8 @@ import os
           result(nil)
           return
         }
-        if settings.authorizationStatus == .denied {
+        if settings.authorizationStatus == .denied ||
+           (settings.authorizationStatus == .authorized && !self.canPresentReminders(settings)) {
           if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
           }
@@ -352,6 +429,7 @@ import os
     let hard: Bool
   }
   private static let stepNoticeCapacity = 56
+  static let stepReminderPhases = [-15, 0, 15]
 
   private struct TimerReminder: Equatable {
     let title: String
@@ -460,20 +538,21 @@ import os
     let new = scheduledSteps(current)
     let now = Date()
     lastNoticeRefresh = now
-    let phases = [-10, 0, 10, 15]
+    let phases = Self.stepReminderPhases
     let changed = Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
-    let changedIDs = Set(changed.flatMap { id in phases.map { "focous.step.\(id).\($0)" } })
-    notices.removeDeliveredNotifications(withIdentifiers: Array(changedIDs))
+    let changedIDs = changed.flatMap { id in
+      (phases + [-10, 10]).map { "focous.step.\(id).\($0)" }
+    }
+    notices.removeDeliveredNotifications(withIdentifiers: changedIDs)
     let previousWork = stepNoticeWork
     previousWork?.cancel()
+    beginReminderBackgroundTask()
     let work = Task { @MainActor [weak self] in
       // Let in-flight system writes finish before reconciling the next plan.
       _ = await previousWork?.value
       guard let self, !Task.isCancelled else { return false }
       var covered: [String: String] = [:]
-      if #available(iOS 26.0, *), AlarmManager.shared.authorizationState == .authorized {
-        covered = self.alarmRecords.compactMapValues { $0["fingerprint"] }
-      }
+      if #available(iOS 26.0, *) { covered = self.confirmedAlarmCoverage() }
       // Give new steps a fallback before requesting space in AlarmKit.
       var saved = await self.syncStepNotifications(new, plan: current, phases: phases, covered: covered)
       guard !Task.isCancelled else { return false }
@@ -486,6 +565,7 @@ import os
         saved = saved && alarmsSaved
       }
       guard !Task.isCancelled else { return false }
+      self.endReminderBackgroundTask()
       self.finishReminderSync(success: saved)
       return saved
     }
@@ -493,9 +573,32 @@ import os
     return work
   }
 
+  private func beginReminderBackgroundTask() {
+    guard reminderBackgroundTask == .invalid, UIApplication.shared.applicationState != .background else { return }
+    reminderBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Schedule FOCOUS reminders") { [weak self] in
+      Task { @MainActor in
+        guard let self, self.reminderBackgroundTask != .invalid else { return }
+        self.stepNoticeWork?.cancel()
+        self.endReminderBackgroundTask()
+        self.finishReminderSync(success: false)
+      }
+    }
+  }
+
+  private func endReminderBackgroundTask() {
+    guard reminderBackgroundTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(reminderBackgroundTask)
+    reminderBackgroundTask = .invalid
+  }
+
   private func retryCurrentReminders() {
     let current = currentPlan()
     updateStepReminders(from: current, to: current, retry: true)
+  }
+
+  @objc private func rescheduleAfterTimeChange() {
+    let current = currentPlan()
+    updateStepReminders(from: current, to: current)
   }
 
   private func finishReminderSync(success: Bool) {
@@ -570,9 +673,8 @@ import os
       let content = UNMutableNotificationContent()
       content.categoryIdentifier = "focous.step"
       switch phase {
-      case -10: content.title = "Starts in 10 minutes"
+      case -15: content.title = "Starts in 15 minutes"
       case 0: content.title = "Time to start"
-      case 10: content.title = "Ready to start your step?"
       default: content.title = "A late start still counts"
       }
       content.body = phase == 15 ? "A late start still moves you forward. \(step.title)" : step.title
@@ -581,7 +683,8 @@ import os
       content.userInfo = ["stepId": step.id, "action": phase == 15 ? quoteAction : "viewStep",
                           "quoteAction": quoteAction, "urgentCue": urgent, "successCue": phase == 0]
       content.sound = (urgent ? ReminderTone.urgent : .reminder).notificationSound
-      let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+      let calendar = Calendar(identifier: .gregorian)
+      let parts = calendar.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
       let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
       return UNNotificationRequest(identifier: "focous.step.\(step.id).\(phase)", content: content, trigger: trigger)
     }
@@ -601,7 +704,7 @@ import os
     for request in requests {
       guard !Task.isCancelled else { return false }
       let saved = pending[request.identifier]
-      if saved?.content.body != request.content.body ||
+      if saved?.content.title != request.content.title || saved?.content.body != request.content.body ||
          ((saved?.content.userInfo ?? [:]) as NSDictionary) != (request.content.userInfo as NSDictionary) ||
          (saved?.trigger as? UNCalendarNotificationTrigger)?.dateComponents !=
             (request.trigger as? UNCalendarNotificationTrigger)?.dateComponents {
@@ -668,6 +771,20 @@ import os
 
   private var alarmRecords: [String: [String: String]] {
     UserDefaults.standard.dictionary(forKey: alarmRecordsKey) as? [String: [String: String]] ?? [:]
+  }
+
+  @available(iOS 26.0, *)
+  private func confirmedAlarmCoverage() -> [String: String] {
+    let manager = AlarmManager.shared
+    guard manager.authorizationState == .authorized, let alarms = try? manager.alarms else { return [:] }
+    let existingIDs = Set(alarms.map { $0.id.uuidString })
+    var coverage: [String: String] = [:]
+    for (step, record) in alarmRecords {
+      if let id = record["id"], existingIDs.contains(id) {
+        coverage[step] = record["fingerprint"]
+      }
+    }
+    return coverage
   }
 
   @available(iOS 26.0, *)
@@ -1044,8 +1161,8 @@ struct FocousAppOpeningReminder: AppIntent {
     else { return .result() }
     let now = Date()
     guard state.pauseAt.map({ $0 > now }) ?? true else { return .result() }
-    let step = state.nextStep(for: ScreenTimeStorage.plan(), at: now)
-    let resuming = step?.started == true
+    guard let plan = ScreenTimeStorage.plan(), let step = plan.openingStep(at: now) else { return .result() }
+    let resuming = step.started == true
     let defaults = UserDefaults.standard
     let key = "focous.open-reminder.last"
     let previous = defaults.object(forKey: key) as? Date
@@ -1056,16 +1173,11 @@ struct FocousAppOpeningReminder: AppIntent {
     content.sound = ReminderTone.reminder.notificationSound
     let personal = personalReminder?.trimmingCharacters(in: .whitespacesAndNewlines)
     let custom = personal.flatMap { $0.isEmpty ? nil : String($0.prefix(100)) }
-      ?? ScreenTimeStorage.plan()?.motivationPrompt
-    if let step {
-      content.categoryIdentifier = "focous.recovery"
-      let prompt = resuming ? step.title : "Give \(step.title) five minutes."
-      content.body = [prompt, custom].compactMap { $0 }.joined(separator: "\n")
-      content.userInfo = ["stepId": step.id, "action": "focusStep"]
-    } else {
-      content.body = custom ?? "Check what is left on your plan."
-      content.userInfo = ["action": "today"]
-    }
+      ?? plan.motivationPrompt
+    content.categoryIdentifier = "focous.recovery"
+    let prompt = resuming ? step.title : "Give \(step.title) five minutes."
+    content.body = [prompt, custom].compactMap { $0 }.joined(separator: "\n")
+    content.userInfo = ["stepId": step.id, "action": "quickStep"]
     defaults.set(now, forKey: key)
     let request = UNNotificationRequest(identifier: "focous.app-opening", content: content, trigger: nil)
     do {
@@ -1206,7 +1318,8 @@ private final class CheckInDelegate: NSObject, UNUserNotificationCenterDelegate 
     } else if let id = request.content.userInfo["stepId"] as? String {
       let action: String?
       switch response.actionIdentifier {
-      case "startStep", "quickStep", "focusStep": action = response.actionIdentifier
+      case "startStep", "quickStep": action = response.actionIdentifier
+      case "focusStep": action = request.content.userInfo["action"] as? String ?? "focusStep"
       case "later": action = request.content.userInfo["quoteAction"] as? String
       default: action = request.content.userInfo["action"] as? String
       }

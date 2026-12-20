@@ -77,7 +77,10 @@ declaration and permission disclosures when preparing a Google Play submission.
   opening pause offers the earliest unfinished step scheduled for later
   today. Task locks, focus blocks, and daily limits still
   apply. Android asks again on the next visit. On iPhone, Screen Time keeps the
-  pass available until it expires and controls when the shield returns.
+  pass available until it expires. With no unfinished step today or overdue,
+  iPhone skips the opening pause. Use **Advanced protection** from Focus or
+  Settings to choose which apps pause before opening. Start or pause app
+  protection directly in the Focus tab.
 - Add **Daily Focus** to start a five-minute timer or mark the next step
   done. Android offers a Home Screen widget. iOS 17 or later offers widget
   actions on the Home Screen and Lock Screen. Some iPhone actions open
@@ -200,11 +203,12 @@ target that uses that entitlement.
   Complete today's and overdue steps, use the one-time five-minute break,
   and verify the app shields again and the reward cannot be claimed again.
 - Leave a step unfinished, reach a limit, then use **Start 5 min** from the
-  notification. Check that the timer resumes the right step. Try **Later** on a
-  scheduled step notification. Listen for the reminder at the scheduled start
-  time and feel the haptic when starting the timer. Choose **Hard reminder**
-  when editing a timed step. On iOS 26 or later, allow alarms in the step
-  editor to get the hard alarm 15 minutes after the step's scheduled time.
+  notification. Check that the timer resumes the right step. Schedule a timed
+  step more than 15 minutes ahead. Expect a notification 15 minutes before,
+  another at the start, and a final notification 15 minutes after if the step
+  is still unfinished. Try **Later** on a notification and check the haptic
+  when starting the timer. For **Hard reminder** on iOS 26 or later, allow
+  alarms to replace the final notification with a ringing alarm.
   When the alarm queue fills, earlier steps take priority over later FOCOUS
   alarms. The app reserves space for urgent fallback notifications and
   requests background refresh to refill the queues. Enable notifications

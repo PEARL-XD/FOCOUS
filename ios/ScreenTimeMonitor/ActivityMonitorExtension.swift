@@ -56,7 +56,7 @@ final class ActivityMonitorExtension: DeviceActivityMonitor {
     let saved = update { state in
       if #available(iOS 17.4, *), ScreenTimeStorage.isUsageVisit(activity) {
         nudge = state.recordVisit(event, activity: activity)
-      } else {
+      } else if ScreenTimeStorage.isDailyActivity(activity) {
         nudge = state.record(event)
       }
     }
@@ -78,14 +78,15 @@ final class ActivityMonitorExtension: DeviceActivityMonitor {
     let tone: ReminderTone = nudge.hard ? .urgent : .reminder
     content.sound = tone.notificationSound
     let message = nudge.prompt ?? ScreenTimeStorage.plan()?.motivationPrompt
-    if let step = ScreenTimeStorage.recoveryStep(at: Date()) {
+    let now = Date()
+    if let step = ScreenTimeStorage.recoveryStep(at: now), step.day <= RecoveryPlan.dayKey(now) {
       content.categoryIdentifier = "focous.recovery"
       let prompt = step.started == true
         ? "Try 5 more minutes on \(step.title)." : "Give \(step.title) just 5 minutes."
       content.body = [nudge.usage, prompt, message].compactMap { $0 }.joined(separator: "\n")
       content.userInfo = ["stepId": step.id, "action": "focusStep"]
     } else {
-      content.body = [nudge.usage, message ?? "Take a moment to get back to your plan."].joined(separator: "\n")
+      content.body = nudge.usage
       content.userInfo = ["action": "focus"]
     }
     content.userInfo["urgentCue"] = nudge.hard

@@ -3,6 +3,13 @@ import Foundation
 import AppIntents
 
 enum WidgetPlanStore {
+  private struct OpeningPauseSettings: Decodable {
+    struct Rule: Decodable { let openingPause: Bool? }
+    let enabled: Bool
+    let pauseAt: Date?
+    let rules: [Rule]
+  }
+
   static let actionReady = Notification.Name("focous.widget-action-ready")
   private static let actionKey = "focous.widget-action"
   private static let journalName = "widget-completions.json"
@@ -92,7 +99,9 @@ enum WidgetPlanStore {
       // The app process applies changes to Screen Time, scheduled alerts, and running timers.
       let decoded = try JSONDecoder().decode(RecoveryPlan.self, from: JSONSerialization.data(withJSONObject: plan))
       let step = ((decoded.steps ?? []) + (decoded.otherGoalSteps ?? [])).first { $0.id == id }
-      guard let step, !completionNeedsApp(step, in: decoded) else { return }
+      // A cached widget can still record completion if its opening-pause
+      // settings changed after the widget was rendered.
+      guard let step, !completionNeedsImmediateSync(step, in: decoded) else { return }
       let time = Int64(now.timeIntervalSince1970 * 1_000)
       guard apply(id, at: time, to: &plan) else { return }
       // The widget can be used for weeks without opening Runner. Keep every
@@ -105,9 +114,24 @@ enum WidgetPlanStore {
     }
   }
 
-  static func completionNeedsApp(_ step: RecoveryPlan.Step, in plan: RecoveryPlan) -> Bool {
-    if step.id == plan.taskLock?.stepId || step.id == plan.session?.stepId { return true }
-    return step.reminder.map { $0 != "off" } ?? false
+  static func completionNeedsApp(_ step: RecoveryPlan.Step, in plan: RecoveryPlan, at now: Date = Date()) -> Bool {
+    if completionNeedsImmediateSync(step, in: plan) { return true }
+    guard plan.openingStep(at: now)?.id == step.id else { return false }
+    var remaining = plan
+    remaining.steps?.removeAll { $0.id == step.id }
+    remaining.otherGoalSteps?.removeAll { $0.id == step.id }
+    // The main app can remove the last step's opening shields immediately.
+    guard remaining.openingStep(at: now) == nil,
+          let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: RecoveryPlan.group),
+          let data = try? Data(contentsOf: folder.appendingPathComponent("screen-time.json")),
+          let state = try? JSONDecoder().decode(OpeningPauseSettings.self, from: data) else { return false }
+    return state.enabled && (state.pauseAt.map { $0 > now } ?? true) &&
+      state.rules.contains { $0.openingPause == true }
+  }
+
+  private static func completionNeedsImmediateSync(_ step: RecoveryPlan.Step, in plan: RecoveryPlan) -> Bool {
+    step.id == plan.taskLock?.stepId || step.id == plan.session?.stepId ||
+      step.reminder.map { $0 != "off" } == true
   }
 
   static func merge(_ encoded: String, journal: [String: Int64]) throws -> String {
