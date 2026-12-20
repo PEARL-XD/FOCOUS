@@ -1,7 +1,7 @@
 name: focous
 description: "A goal planner and distraction limiter."
 publish_to: 'none'
-version: 0.1.0+4
+version: 0.1.0+5
 
 environment:
   sdk: ^3.12.2
