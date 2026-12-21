@@ -259,7 +259,7 @@ struct ScreenTimeView: View {
     } header: {
       Text("Opening pause")
     } footer: {
-      Text("When there’s an unfinished step due today or earlier, this gives you a choice when opening a selected app. Start your step or use the app for two minutes. Your daily limits and other locks still apply.")
+      Text("Once a step is due, opening a selected app lets you choose to start it or use the app for two minutes. Daily limits and other locks still apply.")
       if #unavailable(iOS 26.5) {
         Text("If notifications are off, open FOCOUS after tapping Start my next step.")
       }
@@ -290,7 +290,7 @@ struct ScreenTimeView: View {
     } header: {
       Text("Rule defaults")
     } footer: {
-      Text("Hard Mode blocks an app when its limit is reached. Reminder sends an alert and lets you keep using it. The delay gives you time to reconsider before pausing or changing active hard rules.")
+      Text("Hard Mode blocks an app at its limit, even on a day with no steps. If you have no unfinished steps due today or earlier, you can take one five-minute extension that day. Reminder sends an alert and lets you keep using the app. The delay gives you time to reconsider before pausing or changing active hard rules.")
     }
   }
 

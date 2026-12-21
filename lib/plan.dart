@@ -986,6 +986,9 @@ class FocousDevice {
   Future<void> toggleScreenTimeProtection() =>
       _channel.invokeMethod('toggleScreenTimeProtection');
 
+  Future<String?> changeWidgetFocusBlock(String blockId) =>
+      _channel.invokeMethod<String>('widgetFocusBlock', blockId);
+
   Future<void> applyWallpaper() => _channel.invokeMethod('wallpaper');
 
   void onAction(

@@ -3,15 +3,16 @@ import DeviceActivity
 @testable import Runner
 
 class RunnerTests: XCTestCase {
-  func testOpeningPauseOnlyOffersUnfinishedStepsForTodayOrEarlier() throws {
-    let now = Date()
+  func testOpeningPauseWaitsUntilTheStepIsDue() throws {
+    let now = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
     let today = RecoveryPlan.dayKey(now)
     let tomorrow = RecoveryPlan.dayKey(
       try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: now))
     )
     let done = #"{"id":"done","title":"Read","day":"\#(today)","done":true}"#
     let future = #"{"id":"future","title":"Run","day":"\#(tomorrow)","started":true}"#
-    let laterToday = #"{"id":"later","title":"Write","day":"\#(today)","startMinute":1439}"#
+    let laterToday = #"{"id":"later","title":"Write","day":"\#(today)","startMinute":1020}"#
+    let untimed = #"{"id":"untimed","title":"Tidy","day":"\#(today)"}"#
 
     func plan(with extra: String = "") throws -> RecoveryPlan {
       let json = #"{"steps":[\#(done),\#(future)\#(extra)]}"#
@@ -20,7 +21,13 @@ class RunnerTests: XCTestCase {
 
     XCTAssertNil(RecoveryPlan().openingStep(at: now))
     XCTAssertNil(try plan().openingStep(at: now))
-    XCTAssertEqual(try plan(with: ",\(laterToday)").openingStep(at: now)?.id, "later")
+    let timedPlan = try plan(with: ",\(laterToday)")
+    let deadline = try XCTUnwrap(Calendar.current.date(bySettingHour: 17, minute: 0, second: 0, of: now))
+    XCTAssertNil(timedPlan.openingStep(at: now))
+    XCTAssertEqual(timedPlan.nextOpeningDeadline(after: now), deadline)
+    XCTAssertEqual(timedPlan.openingStep(at: deadline)?.id, "later")
+    XCTAssertNil(timedPlan.nextOpeningDeadline(after: deadline))
+    XCTAssertEqual(try plan(with: ",\(untimed)").openingStep(at: now)?.id, "untimed")
   }
 
   @MainActor
@@ -77,7 +84,7 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(after.next(at: now))
     XCTAssertNil(after.lockedStep)
     XCTAssertEqual(after.session?.stepId, "other")
-    XCTAssertTrue(after.completedWork(at: now))
+    XCTAssertTrue(after.canTakeLimitBreak(at: now))
     XCTAssertEqual(try WidgetPlanStore.merge(merged, journal: journal), merged)
   }
 
@@ -152,7 +159,7 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(state.settings.pauseDelay, 15)
   }
 
-  func testEarnedBreakRequiresCompletedWorkTodayAndNoUnfinishedTasks() throws {
+  func testLimitBreakIsAvailableOnAnEmptyDayButRequiresNoUnfinishedSteps() throws {
     let now = Date()
     let today = RecoveryPlan.dayKey(now)
     let yesterday = RecoveryPlan.dayKey(now.addingTimeInterval(-86400))
@@ -164,9 +171,9 @@ class RunnerTests: XCTestCase {
     let laterToday = "{\"id\":\"2\",\"title\":\"Run\",\"day\":\"\(today)\",\"startMinute\":1439}"
     let outstanding = "{\"id\":\"3\",\"title\":\"Read\",\"day\":\"\(yesterday)\"}"
 
-    XCTAssertFalse(try makePlan("").completedWork(at: now))
-    XCTAssertTrue(try makePlan(complete).completedWork(at: now))
-    XCTAssertFalse(try makePlan("\(complete),\(laterToday)").completedWork(at: now))
-    XCTAssertFalse(try makePlan("\(complete),\(outstanding)").completedWork(at: now))
+    XCTAssertTrue(try makePlan("").canTakeLimitBreak(at: now))
+    XCTAssertTrue(try makePlan(complete).canTakeLimitBreak(at: now))
+    XCTAssertFalse(try makePlan("\(complete),\(laterToday)").canTakeLimitBreak(at: now))
+    XCTAssertFalse(try makePlan("\(complete),\(outstanding)").canTakeLimitBreak(at: now))
   }
 }

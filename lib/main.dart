@@ -211,12 +211,36 @@ class _FocousHomeState extends State<FocousHome>
           case 'start':
             setState(() => _tab = 0);
             await _beginSession(quick: true);
+          case final String command when command.startsWith('widgetFocus:'):
+            await _focusBlockFromWidget(
+              command.substring('widgetFocus:'.length),
+            );
           case final String command when command.contains(':'):
             await _stepAction(command);
         }
       }
     } finally {
       _drainingActions = false;
+    }
+  }
+
+  Future<void> _focusBlockFromWidget(String blockId) async {
+    setState(() => _tab = 2);
+    try {
+      final change = await _device.changeWidgetFocusBlock(blockId);
+      if (!mounted) return;
+      if (change == 'manage') {
+        await _openScreenTime(showAdvanced: true);
+      } else {
+        await _refresh();
+        if (!mounted) return;
+        if (change == 'started') _notice('25-minute focus block started.');
+        if (change == 'ended') _notice('Focus block ended.');
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _notice(error.message ?? 'Could not change the focus block.');
+      }
     }
   }
 
@@ -968,6 +992,38 @@ class _FocousHomeState extends State<FocousHome>
       await _toggle(step);
       return;
     }
+    if (parts.first == 'reviewShieldStep') {
+      final now = DateTime.now();
+      setState(() => _tab = 0);
+      if (!step.isDue(now)) return;
+      final start = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(step.title),
+          content: const Text('Ready to give this step five minutes?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Not now'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Start 5 minutes'),
+            ),
+          ],
+        ),
+      );
+      final current = _plan.activeSteps
+          .where((item) => item.id == step.id)
+          .firstOrNull;
+      if (start == true &&
+          mounted &&
+          current != null &&
+          current.isDue(DateTime.now())) {
+        await _beginSession(selected: current, quick: true);
+      }
+      return;
+    }
     if (parts.first == 'focusStep') {
       final now = DateTime.now();
       if ((_plan.focusStep(now) ?? _plan.nextStep(now))?.id != step.id &&
@@ -979,7 +1035,8 @@ class _FocousHomeState extends State<FocousHome>
       await _beginSession(selected: step, quick: true);
       return;
     }
-    if (parts.first == 'quickStep') {
+    if (parts.first == 'quickStep' || parts.first == 'widgetStart') {
+      if (parts.first == 'widgetStart' && !step.isDue(DateTime.now())) return;
       await _beginSession(selected: step, quick: true);
       return;
     }

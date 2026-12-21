@@ -5,6 +5,7 @@ import ManagedSettings
 import FamilyControls
 import ActivityKit
 import WidgetKit
+import os
 
 enum ScreenTimeMode: String, Codable, Hashable {
   case hard, reminder
@@ -128,6 +129,13 @@ enum ScreenTimeShield {
   case dailyLimit
   case sharedBudget(String)
   case openingPause(RecoveryPlan.Step)
+
+  func recoveryStep(in plan: RecoveryPlan?, at now: Date) -> RecoveryPlan.Step? {
+    switch self {
+    case .task(let step), .openingPause(let step): return step.isDue(at: now) ? step : nil
+    default: return plan?.openingStep(at: now)
+    }
+  }
 
   var status: String {
     switch self {
@@ -297,7 +305,7 @@ struct ScreenTimeState: Codable, Equatable {
       rules.contains { $0.id == id && $0.effectiveMode(defaultMode) == .hard } &&
       blockName(for: id, at: now) == nil &&
       taskStep(for: id, plan: plan) == nil &&
-      earnedBreak?.day != RecoveryPlan.dayKey(now) && plan?.completedWork(at: now) == true
+      earnedBreak?.day != RecoveryPlan.dayKey(now) && plan?.canTakeLimitBreak(at: now) == true
   }
 
   func shieldedApps(at now: Date) -> Set<ApplicationToken> {
@@ -313,7 +321,7 @@ struct ScreenTimeState: Codable, Equatable {
     if let block = blockName(for: rule.id, at: now) { return .focusBlock(block) }
     if rule.effectiveMode(defaultMode) == .hard, let limit = limitShield(for: rule.id) {
       if let reward = earnedBreak, reward.ruleID == rule.id, reward.until > now,
-         plan?.completedWork(at: now) == true { return nil }
+         plan?.canTakeLimitBreak(at: now) == true { return nil }
       return limit
     }
     guard rule.openingPause == true, let step = plan?.openingStep(at: now) else { return nil }
@@ -383,6 +391,7 @@ enum ScreenTimeStorage {
   private static let pendingActionFile = "opening-action.json"
 
   static let dailyActivity = DeviceActivityName("focous.daily")
+  static let openingDeadlineActivity = DeviceActivityName("focous.due-step")
   static func isDailyActivity(_ activity: DeviceActivityName) -> Bool {
     activity == dailyActivity || activity.rawValue.hasPrefix("focous.daily.")
   }
@@ -424,6 +433,45 @@ enum ScreenTimeStorage {
 
   static func read() throws -> ScreenTimeState {
     try withStore { _, state in state }
+  }
+
+  // Configuration only needs the last complete snapshot. It can run without
+  // creating the transaction lock or requesting write access to the App Group.
+  static func readForShield() throws -> ScreenTimeState {
+    let file = try folder().appendingPathComponent("screen-time.json")
+    return try JSONDecoder().decode(ScreenTimeState.self, from: Data(contentsOf: file))
+  }
+
+  static func openingDeadline(for state: ScreenTimeState, at now: Date) -> Date? {
+    guard state.enabled, state.rules.contains(where: { $0.openingPause == true }),
+          let due = plan()?.nextOpeningDeadline(after: now),
+          state.pauseAt.map({ $0 > due }) ?? true else { return nil }
+    return due
+  }
+
+  private static func refreshOpeningDeadline() {
+    guard let state = try? readForShield() else { return }
+    let center = DeviceActivityCenter()
+    guard let due = openingDeadline(for: state, at: Date()) else {
+      if center.activities.contains(openingDeadlineActivity) {
+        center.stopMonitoring([openingDeadlineActivity])
+      }
+      return
+    }
+    let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+    let calendar = Calendar.current
+    // Keep the interval open so iOS can deliver its start when the phone is next used.
+    let schedule = DeviceActivitySchedule(
+      intervalStart: calendar.dateComponents(fields, from: due),
+      intervalEnd: calendar.dateComponents(fields, from: due.addingTimeInterval(86400)), repeats: false
+    )
+    guard center.schedule(for: openingDeadlineActivity) != schedule else { return }
+    do {
+      try center.startMonitoring(openingDeadlineActivity, during: schedule)
+    } catch {
+      let logger = Logger(subsystem: "com.focous.focous", category: "ScreenTime")
+      logger.error("Could not schedule the next opening pause: \(error.localizedDescription, privacy: .private)")
+    }
   }
 
   @available(iOS 16.2, *)
@@ -473,6 +521,9 @@ enum ScreenTimeStorage {
       // Keep the timestamp so a delayed callback from an older press cannot restore its action.
       try JSONEncoder().encode(PendingShieldAction(tappedAt: pending.tappedAt, command: nil))
         .write(to: location, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      for prefix in ["quickStep:", "focusStep:"] where command.hasPrefix(prefix) {
+        return "reviewShieldStep:" + String(command.dropFirst(prefix.count))
+      }
       return command
     }
   }
@@ -485,7 +536,8 @@ enum ScreenTimeStorage {
 
   static func redeem(for token: ApplicationToken) throws -> Bool {
     let now = Date()
-    let state = try read()
+    var state = try read()
+    state.advance(to: now)
     guard let id = state.rules.first(where: { $0.application == token })?.id,
           state.canRedeem(for: id, plan: plan(), at: now) else { return false }
     let reward = EarnedBreak(id: UUID(), ruleID: id, day: RecoveryPlan.dayKey(now),
@@ -496,7 +548,7 @@ enum ScreenTimeStorage {
     let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
     // Screen Time requires a 15-minute interval, so register an interval already in progress.
     let schedule = DeviceActivitySchedule(
-      intervalStart: calendar.dateComponents(fields, from: now.addingTimeInterval(-610)),
+      intervalStart: calendar.dateComponents(fields, from: reward.until.addingTimeInterval(-960)),
       intervalEnd: calendar.dateComponents(fields, from: Date(
         timeIntervalSince1970: ceil(reward.until.timeIntervalSince1970))),
       repeats: false
@@ -559,7 +611,8 @@ enum ScreenTimeStorage {
         try JSONEncoder().encode(state)
           .write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         refreshWidget = state.enabled != previous.enabled || state.pauseAt != previous.pauseAt ||
-          state.taskLockApps != previous.taskLockApps
+          state.taskLockApps != previous.taskLockApps || state.quickFocus != previous.quickFocus ||
+          state.rules.isEmpty != previous.rules.isEmpty
       }
       let tokens = state.shieldedApps(at: now)
       let shield: Set<ApplicationToken>? = tokens.isEmpty ? nil : tokens
@@ -569,6 +622,7 @@ enum ScreenTimeStorage {
       return state
     }
     if refreshWidget { WidgetCenter.shared.reloadTimelines(ofKind: RecoveryPlan.widgetKind) }
+    refreshOpeningDeadline()
     return updated
   }
 

@@ -2,6 +2,8 @@ import SwiftUI
 import WidgetKit
 import ActivityKit
 
+private enum DailyFocusPanel: Int { case step, actions, quote }
+
 private struct DailyFocusEntry: TimelineEntry {
   let date: Date
   let step: String
@@ -10,6 +12,12 @@ private struct DailyFocusEntry: TimelineEntry {
   var theme: String? = nil
   var stepID: String? = nil
   var completionNeedsApp: Bool = false
+  var panel: DailyFocusPanel = .step
+  var scheduledAt: Date? = nil
+  var canStartBlock = false
+  var focusBlockID: UUID? = nil
+  var focusEndsAt: Date? = nil
+  var endNeedsDelay = false
 
   var colors: (background: Color, accent: Color) {
     switch theme {
@@ -24,19 +32,26 @@ private struct DailyFocusEntry: TimelineEntry {
 
 // Read only enough of the atomic Screen Time snapshot to mirror the shield.
 // The widget never needs the protected application tokens.
-private struct WidgetTaskLock: Decodable {
+private struct WidgetProtection: Decodable {
+  struct Rule: Decodable { let id: UUID }
+  struct QuickFocus: Decodable { let id: UUID; let until: Date }
+  struct Options: Decodable { let pauseDelay: Int? }
+
   let enabled: Bool
   let pauseAt: Date?
   let taskLockApps: Set<UUID>?
+  let rules: [Rule]
+  let quickFocus: QuickFocus?
+  let options: Options?
 
-  static func read() -> WidgetTaskLock? {
+  static func read() -> WidgetProtection? {
     guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: RecoveryPlan.group),
           let data = try? Data(contentsOf: folder.appendingPathComponent("screen-time.json")) else { return nil }
     return try? JSONDecoder().decode(Self.self, from: data)
   }
 
-  func active(at date: Date) -> Bool {
-    enabled && taskLockApps?.isEmpty == false && (pauseAt.map { $0 > date } ?? true)
+  func running(at date: Date) -> Bool {
+    enabled && (pauseAt.map { $0 > date } ?? true)
   }
 }
 
@@ -65,21 +80,40 @@ private struct DailyFocusProvider: TimelineProvider {
             let minute = step.startMinute else { return nil }
       return calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: today)
     }
-    let lock = WidgetTaskLock.read()
-    let deadlines = [lock?.pauseAt].compactMap { $0 }
-    let dates = Set(quoteChanges + stepTimes + deadlines).filter { $0 > now && $0 < tomorrow }.sorted()
-    completion(Timeline(entries: ([now] + dates + [tomorrow]).map { entry(at: $0, plan: plan, lock: lock) },
-                        policy: .atEnd))
+    let protection = WidgetProtection.read()
+    let deadlines = [protection?.pauseAt, protection?.quickFocus?.until].compactMap { $0 }
+    let rotation: [Date]
+    if context.family == .systemSmall || context.family == .systemMedium {
+      rotation = stride(from: today.timeIntervalSinceReferenceDate,
+                        to: tomorrow.timeIntervalSinceReferenceDate, by: 1800)
+        .map { Date(timeIntervalSinceReferenceDate: $0) }
+    } else {
+      rotation = []
+    }
+    let dates = Set(quoteChanges + stepTimes + deadlines + rotation)
+      .filter { $0 > now && $0 < tomorrow }.sorted()
+    let entries = ([now] + dates + [tomorrow]).map { entry(at: $0, plan: plan, protection: protection) }
+    completion(Timeline(entries: entries, policy: .atEnd))
   }
 
   private func readPlan() -> RecoveryPlan? {
     WidgetPlanStore.snapshot()
   }
 
-  private func entry(at date: Date, plan: RecoveryPlan?, lock: WidgetTaskLock? = WidgetTaskLock.read()) -> DailyFocusEntry {
+  private func entry(at date: Date, plan: RecoveryPlan?,
+                     protection: WidgetProtection? = WidgetProtection.read()) -> DailyFocusEntry {
     let summary = plan?.todaySummary(at: date) ?? (complete: 0, pending: 0)
-    let locked = lock?.active(at: date) == true ? plan?.lockedStep : nil
-    let next = locked ?? plan?.next(at: date) ?? plan?.upcomingToday(at: date)
+    let locked = protection?.running(at: date) == true && protection?.taskLockApps?.isEmpty == false
+      ? plan?.lockedStep : nil
+    let actionable = locked?.isDue(at: date) == true ? locked : plan?.openingStep(at: date)
+    let next = actionable ?? plan?.upcomingToday(at: date)
+    let calendar = Calendar.current
+    let scheduledAt = actionable == nil ? next?.startMinute.flatMap { minute in
+      calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: date)
+    } : nil
+    let block = protection?.running(at: date) == true ? protection?.quickFocus : nil
+    let activeBlock = block.flatMap { $0.until > date ? $0 : nil }
+    let slot = (calendar.component(.hour, from: date) * 2 + calendar.component(.minute, from: date) / 30) % 3
     let quotes = [
       "Scroll less. Finish what you started.",
       "You made the plan. Do the next step.",
@@ -90,9 +124,13 @@ private struct DailyFocusProvider: TimelineProvider {
     return DailyFocusEntry(date: date, step: next?.title ?? (done ? "Today’s work is done" : "Plan your next step"),
                            quote: done ? "You followed through." : (plan ?? RecoveryPlan()).wallpaperQuote(at: date, fallback: quotes),
                            progress: "\(summary.complete) done · \(summary.pending) left", theme: plan?.wallpaperTheme,
-                           stepID: next?.id, completionNeedsApp: next.flatMap { step in
+                           stepID: actionable?.id, completionNeedsApp: actionable.flatMap { step in
                              plan.map { WidgetPlanStore.completionNeedsApp(step, in: $0, at: date) }
-                           } ?? false)
+                           } ?? false,
+                           panel: DailyFocusPanel(rawValue: slot) ?? .step, scheduledAt: scheduledAt,
+                           canStartBlock: protection?.rules.isEmpty == false,
+                           focusBlockID: activeBlock?.id, focusEndsAt: activeBlock?.until,
+                           endNeedsDelay: (protection?.options?.pauseDelay ?? 0) > 0)
   }
 }
 
@@ -102,60 +140,83 @@ private struct DailyFocusView: View {
 
   var body: some View {
     if family == .accessoryRectangular {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(entry.step).font(.headline).lineLimit(1).privacySensitive()
-        HStack(spacing: 4) {
-          Text(entry.progress).font(.caption2)
-          if #available(iOS 17, *), let id = entry.stepID {
-            Spacer(minLength: 0)
-            widgetActions(id, compact: true)
-          }
+      VStack(alignment: .leading, spacing: 3) {
+        Text(entry.step).font(.headline).lineLimit(1).minimumScaleFactor(0.9).privacySensitive()
+        HStack(spacing: 5) {
+          Image(systemName: entry.scheduledAt == nil ? "checkmark.circle" : "clock")
+            .accessibilityHidden(true)
+          progressOrTime.font(.subheadline).lineLimit(1)
         }
-        Text(entry.quote).font(.caption2).lineLimit(1)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-    } else {
-      VStack(alignment: .leading, spacing: 6) {
-        Text("FOCOUS").font(.caption2.bold()).foregroundStyle(entry.colors.accent)
-        Text(entry.step).font(.headline).lineLimit(2).privacySensitive()
-        Text(entry.progress).font(.caption).monospacedDigit()
-        Text(entry.quote).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-        if #available(iOS 17, *), let id = entry.stepID {
-          widgetActions(id, compact: false)
-        }
+        .widgetAccentable()
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    } else {
+      VStack(alignment: .leading, spacing: 5) {
+        if entry.panel == .quote {
+          Text(entry.quote).font(.headline).lineLimit(3).minimumScaleFactor(0.85)
+          Text(entry.progress).font(.caption).foregroundStyle(.secondary)
+        } else {
+          Text(entry.step).font(.headline).lineLimit(2).privacySensitive()
+          if entry.panel == .actions, #available(iOS 17, *), let id = entry.stepID {
+            widgetActions(id)
+          } else {
+            progressOrTime.font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        Spacer(minLength: 2)
+        if #available(iOS 17, *), entry.canStartBlock { focusButton }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+  }
+
+  @ViewBuilder
+  private var progressOrTime: some View {
+    if let scheduledAt = entry.scheduledAt {
+      Text(scheduledAt, style: .time).accessibilityLabel(Text("Scheduled for \(scheduledAt, style: .time)"))
+    } else {
+      Text(entry.progress).monospacedDigit()
     }
   }
 
   @available(iOS 17, *)
-  private func widgetActions(_ id: String, compact: Bool) -> some View {
-    HStack(spacing: compact ? 4 : 8) {
+  private var focusButton: some View {
+    let label = entry.focusBlockID == nil ? "Focus 25 min" : entry.endNeedsDelay ? "Manage focus" : "End focus"
+    return Button(intent: ChangeWidgetFocusBlock(blockID: entry.focusBlockID?.uuidString ?? "")) {
+      HStack(spacing: 4) {
+        Image(systemName: entry.focusBlockID == nil ? "shield" : "shield.fill")
+        Text(label).lineLimit(1)
+        if family == .systemMedium, let until = entry.focusEndsAt {
+          Text(until, style: .time).monospacedDigit()
+        }
+      }
+    }
+    .buttonStyle(.borderless)
+    .font(.caption.bold())
+    .tint(entry.colors.accent)
+  }
+
+  @available(iOS 17, *)
+  private func widgetActions(_ id: String) -> some View {
+    HStack(spacing: 6) {
       Button(intent: ActOnFocusWidgetStep(stepID: id)) {
-        widgetLabel("Start 5 min", image: "play.fill", compact: compact)
+        Text("Start 5 min")
       }
       if entry.completionNeedsApp {
         Button(intent: ActOnFocusWidgetStep(stepID: id, complete: true)) {
-          widgetLabel("Mark done", image: "checkmark", compact: compact)
+          Text("Mark done")
         }
       } else {
         Button(intent: CompleteFocusWidgetStep(stepID: id)) {
-          widgetLabel("Mark done", image: "checkmark", compact: compact)
+          Text("Mark done")
         }
       }
     }
     .font(.caption2.bold())
+    .lineLimit(1)
+    .minimumScaleFactor(0.8)
     .buttonStyle(.borderless)
-    .tint(compact ? .primary : entry.colors.accent)
-  }
-
-  @ViewBuilder
-  private func widgetLabel(_ title: LocalizedStringKey, image: String, compact: Bool) -> some View {
-    if compact {
-      Label(title, systemImage: image).labelStyle(.iconOnly)
-    } else {
-      Label(title, systemImage: image).labelStyle(.titleOnly).lineLimit(1).minimumScaleFactor(0.85)
-    }
+    .tint(entry.colors.accent)
   }
 }
 
@@ -179,7 +240,7 @@ struct DailyFocusWidget: Widget {
       }
     }
     .configurationDisplayName("Daily Focus")
-    .description("See the next step, today’s progress, and a quote.")
+    .description("See your next step and today’s progress. On the Home Screen, start a focus block or act on a step.")
     .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
   }
 }

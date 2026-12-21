@@ -203,6 +203,35 @@ import os
       } catch {
         result(FlutterError(code: "screenTime", message: error.localizedDescription, details: nil))
       }
+    case "widgetFocusBlock":
+      guard #available(iOS 16.0, *), let id = call.arguments as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      Task { @MainActor in
+        do {
+          let controller = ScreenTimeController.shared
+          let current = try await controller.restore()
+          guard current.authorized, !current.state.rules.isEmpty, !self.planSyncPending else {
+            result("manage")
+            return
+          }
+          let outcome: String
+          if id.isEmpty, current.state.quickFocus == nil, current.state.pauseAt == nil {
+            _ = try controller.startQuickFocus(minutes: 25, apps: Set(current.state.rules.map(\.id)))
+            outcome = "started"
+          } else if id == current.state.quickFocus?.id.uuidString, current.state.settings.pauseDelay == 0 {
+            _ = try controller.endQuickFocus()
+            outcome = "ended"
+          } else {
+            outcome = current.state.pauseAt != nil || !id.isEmpty ? "manage" : "unchanged"
+          }
+          QuietFocusShortcut.sync()
+          result(outcome)
+        } catch {
+          result(FlutterError(code: "screenTime", message: error.localizedDescription, details: nil))
+        }
+      }
     case "permission":
       switch call.arguments as? String {
       case "systemAlarms": requestAlarmPermission(result)
@@ -1324,7 +1353,8 @@ private final class CheckInDelegate: NSObject, UNUserNotificationCenterDelegate 
       default: action = request.content.userInfo["action"] as? String
       }
       if let action = action {
-        DispatchQueue.main.async { self.onOpen?("\(action):\(id)") }
+        let command = request.identifier == "focous.shield-start" ? "reviewShieldStep" : action
+        DispatchQueue.main.async { self.onOpen?("\(command):\(id)") }
       }
     } else if let action = request.content.userInfo["action"] as? String,
               ["focus", "today"].contains(action) {

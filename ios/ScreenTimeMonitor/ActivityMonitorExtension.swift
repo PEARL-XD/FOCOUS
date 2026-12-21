@@ -8,6 +8,10 @@ final class ActivityMonitorExtension: DeviceActivityMonitor {
 
   override func intervalDidStart(for activity: DeviceActivityName) {
     super.intervalDidStart(for: activity)
+    if activity == ScreenTimeStorage.openingDeadlineActivity {
+      _ = update { _ in }
+      return
+    }
     guard ScreenTimeStorage.owns(activity) || ScreenTimeStorage.isEarnedTimer(activity) ||
       ScreenTimeStorage.isOpeningTimer(activity) else { return }
     var observingBudget = false
@@ -26,6 +30,10 @@ final class ActivityMonitorExtension: DeviceActivityMonitor {
 
   override func intervalDidEnd(for activity: DeviceActivityName) {
     super.intervalDidEnd(for: activity)
+    if activity == ScreenTimeStorage.openingDeadlineActivity {
+      _ = update { _ in }
+      return
+    }
     let isOpeningTimer = ScreenTimeStorage.isOpeningTimer(activity)
     let isPauseTimer = ScreenTimeStorage.isPauseTimer(activity)
     let isUsageVisit = ScreenTimeStorage.isUsageVisit(activity)

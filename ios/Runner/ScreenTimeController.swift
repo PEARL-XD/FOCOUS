@@ -41,7 +41,8 @@ final class ScreenTimeController {
 
   static let shared = ScreenTimeController()
   private static let activityLimit = 20
-  // Reserve the daily schedule, pause, quick focus, earned time, two opening timers, and one usage visit.
+  // Reserve the daily schedule, pause, quick focus, earned time, and one usage visit.
+  // The remaining two slots cover opening-pass replacement or an upcoming step and one expiring pass.
   private static let scheduledBlockLimit = activityLimit - 1 - 6
   private let center = DeviceActivityCenter()
   private let authorization = AuthorizationCenter.shared
@@ -120,7 +121,8 @@ final class ScreenTimeController {
       let ended = center.activities.filter(ScreenTimeStorage.isEarnedTimer)
       if !ended.isEmpty { center.stopMonitoring(ended) }
     }
-    let deadlines = [state.pauseAt, bonusEnd, state.quickFocus?.until, state.openingPass?.until, state.usageVisit?.end]
+    let deadlines = [state.pauseAt, bonusEnd, state.quickFocus?.until, state.openingPass?.until,
+                     state.usageVisit?.end, ScreenTimeStorage.openingDeadline(for: state, at: now)]
       .compactMap { $0 }.filter { $0 > now }
     trackPause(deadlines.min())
     return Snapshot(state: state, authorized: true, running: state.enabled)

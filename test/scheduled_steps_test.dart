@@ -38,6 +38,61 @@ void main() {
     },
   );
 
+  testWidgets('iOS shield review waits for a due step and an explicit start', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final later = DateTime.now().add(const Duration(hours: 1));
+    final plan = Plan(
+      onboardingComplete: true,
+      steps: [
+        Step(
+          id: 'gym',
+          title: 'Go to the gym',
+          day: dayKey(later),
+          startMinute: later.hour * 60 + later.minute,
+          durationMinutes: 90,
+        ),
+        Step(id: 'tidy', title: 'Tidy wardrobe', day: dayKey(DateTime.now())),
+      ],
+    );
+    var saved = plan.encode();
+    String? pendingAction = 'reviewShieldStep:gym';
+    const channel = MethodChannel('com.focous/device');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'load':
+          return saved;
+        case 'save':
+          saved = call.arguments as String;
+        case 'takeAction':
+          final action = pendingAction;
+          pendingAction = null;
+          return action;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(const FocousApp());
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(Plan.decode(saved).session, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    pendingAction = 'reviewShieldStep:tidy';
+    await tester.pumpWidget(const FocousApp());
+    await tester.pumpAndSettle();
+    expect(Plan.decode(saved).session, isNull);
+    final start = find.widgetWithText(FilledButton, 'Start 5 minutes');
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(Plan.decode(saved).session?.stepId, 'tidy');
+  });
+
   testWidgets(
     'five-minute recovery keeps a running timer and restarts a stopped one',
     (tester) async {

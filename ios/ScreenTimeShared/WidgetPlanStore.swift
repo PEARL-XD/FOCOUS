@@ -271,8 +271,27 @@ struct ActOnFocusWidgetStep: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult {
-    let action = complete ? "widgetDone" : "quickStep"
+    let action = complete ? "widgetDone" : "widgetStart"
     WidgetPlanStore.enqueue("\(action):\(stepID)")
+    return .result()
+  }
+}
+
+@available(iOS 17, *)
+struct ChangeWidgetFocusBlock: AppIntent {
+  static let title: LocalizedStringResource = "Change FOCOUS focus block"
+  static let isDiscoverable = false
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+  static let openAppWhenRun = true
+
+  @Parameter(title: "Focus block ID") var blockID: String
+
+  init() {}
+  init(blockID: String) { self.blockID = blockID }
+
+  @MainActor
+  func perform() async throws -> some IntentResult {
+    WidgetPlanStore.enqueue("widgetFocus:\(blockID)")
     return .result()
   }
 }

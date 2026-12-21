@@ -32,6 +32,13 @@ struct RecoveryPlan: Decodable {
     var startedAtMillis: Int64?
     var startMinute: Int?
     var reminder: String? = nil
+
+    func isDue(at date: Date) -> Bool {
+      let today = RecoveryPlan.dayKey(date)
+      let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+      let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+      return day < today || (day == today && (startMinute ?? 0) <= minute)
+    }
   }
 
   struct Session: Decodable {
@@ -94,9 +101,8 @@ struct RecoveryPlan: Decodable {
     return (complete, pending)
   }
 
-  func completedWork(at date: Date) -> Bool {
-    let summary = todaySummary(at: date)
-    return summary.complete > 0 && summary.pending == 0
+  func canTakeLimitBreak(at date: Date) -> Bool {
+    todaySummary(at: date).pending == 0
   }
 
   func upcomingToday(at now: Date) -> Step? {
@@ -109,11 +115,20 @@ struct RecoveryPlan: Decodable {
   }
 
   func openingStep(at now: Date) -> Step? {
-    let today = Self.dayKey(now)
     var current = self
-    current.steps = steps?.filter { $0.day <= today }
-    current.otherGoalSteps = otherGoalSteps?.filter { $0.day <= today }
-    return current.next(at: now) ?? current.upcomingToday(at: now)
+    current.steps = steps?.filter { $0.isDue(at: now) }
+    current.otherGoalSteps = otherGoalSteps?.filter { $0.isDue(at: now) }
+    return current.next(at: now)
+  }
+
+  func nextOpeningDeadline(after now: Date) -> Date? {
+    guard openingStep(at: now) == nil else { return nil }
+    let today = Self.dayKey(now)
+    return ((steps ?? []) + (otherGoalSteps ?? [])).compactMap { step -> Date? in
+      guard step.day == today, step.done != true, !step.isDue(at: now),
+            let minute = step.startMinute, (0..<1440).contains(minute) else { return nil }
+      return Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: now)
+    }.filter { $0 > now }.min()
   }
 
   func next(at now: Date) -> Step? {
@@ -121,14 +136,8 @@ struct RecoveryPlan: Decodable {
   }
 
   private func next(in candidates: [Step], at now: Date) -> Step? {
-    let calendar = Calendar(identifier: .gregorian)
-    let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
-    let today = Self.dayKey(now)
-    let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
     let unfinished = candidates.filter { $0.done != true }
-    let due = unfinished.filter {
-      $0.day < today || ($0.day == today && ($0.startMinute ?? 0) <= minute)
-    }
+    let due = unfinished.filter { $0.isDue(at: now) }
     if let recovery = due.first(where: { $0.id == recoveryStepId }) { return recovery }
     let started = unfinished.filter { $0.started == true }
     if let active = started.first(where: { $0.id == session?.stepId }) { return active }
